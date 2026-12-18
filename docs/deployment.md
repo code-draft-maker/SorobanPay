@@ -913,3 +913,8 @@ This is why testnet validation and thorough testing are mandatory before every m
 | `NoActiveSubscription` on known pair | Entry TTL expired | Subscriber must re-subscribe; see [README Storage TTL](../README.md#storage-ttl) |
 | Pods stuck in `Pending` | Insufficient cluster resources | Increase node count or resource limits |
 | Pod `OOMKilled` | Memory limit too low | Increase `resources.limits.memory` in deployment manifest |
+
+
+## Release Image SBOMs
+
+When a GitHub Release is published (or a `v*` tag is pushed), `.github/workflows/release-sbom.yml` builds the `backend` and `frontend` container images, resolves each immutable image digest, generates an SPDX JSON SBOM (`sbom-<service>.spdx.json`) alongside `sbom-<service>.digest.txt`, uploads them as workflow artifacts, and attaches them to the GitHub Release. The workflow fails immediately if digest resolution, SBOM generation, or release attachment fails.
