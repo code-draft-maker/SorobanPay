@@ -3,6 +3,7 @@
 This guide provides a repeatable, multi-stage checklist for SorobanPay smart contract reviewers and deployment operators. It governs contract upgrades, schema migrations (`migrate()`), Wasm artifact identity verification, and rollback readiness.
 
 > **Related Guides:**
+> - [Contract Release Verification Checklist](./contract-release-verification-checklist.md) — Pre-deploy/post-deploy operator checks, evidence retention, and stop conditions
 > - [Release Process](./release-process.md) — SemVer rules, changelog hygiene, and release coordination
 > - [Operations Runbook](./operations.md) — Rollback runbook, emergency stop, and TTL maintenance
 > - [Storage TTL Guide](./storage-ttl.md) — State retention and restoration procedures
