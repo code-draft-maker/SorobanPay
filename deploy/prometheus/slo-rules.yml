@@ -85,3 +85,44 @@ groups:
           summary: "Webhook p95 delivery lag exceeds 30s SLO"
           description: "Webhook 5m p95 delivery lag is {{ $value }}s (SLO target <= 30s)."
           runbook_url: "docs/runbooks/slo-alerts.md#webhookdeliverylagslobreach"
+
+  - name: sorobanpay.cert.alerts
+    rules:
+      - alert: IngressCertificateExpiringSoon
+        expr: (certmanager_certificate_expiration_timestamp_seconds - time()) < (14 * 86400)
+        for: 10m
+        labels:
+          severity: warning
+          service: ingress
+          owner: platform-infra
+        annotations:
+          summary: "Ingress TLS certificate expiring within 14 days"
+          description: "Certificate {{ $labels.name }} in namespace {{ $labels.namespace }} (hostnames: {{ $labels.hostnames | default $labels.name }}) expires in {{ $value | humanizeDuration }}."
+          hostnames: "{{ $labels.hostnames | default $labels.name }}"
+          runbook_url: "docs/runbooks/slo-alerts.md#ingresscertificateexpiringsoon"
+
+      - alert: IngressCertificateExpiryCritical
+        expr: (certmanager_certificate_expiration_timestamp_seconds - time()) < (3 * 86400)
+        for: 5m
+        labels:
+          severity: critical
+          service: ingress
+          owner: platform-infra
+        annotations:
+          summary: "Ingress TLS certificate expiring within 3 days"
+          description: "Certificate {{ $labels.name }} in namespace {{ $labels.namespace }} (hostnames: {{ $labels.hostnames | default $labels.name }}) expires in {{ $value | humanizeDuration }}."
+          hostnames: "{{ $labels.hostnames | default $labels.name }}"
+          runbook_url: "docs/runbooks/slo-alerts.md#ingresscertificateexpiringsoon"
+
+      - alert: IngressCertificateRenewalFailed
+        expr: certmanager_certificate_ready_status{condition="False"} == 1
+        for: 15m
+        labels:
+          severity: critical
+          service: ingress
+          owner: platform-infra
+        annotations:
+          summary: "Ingress TLS certificate renewal failed"
+          description: "Certificate {{ $labels.name }} in namespace {{ $labels.namespace }} (hostnames: {{ $labels.hostnames | default $labels.name }}) is not Ready."
+          hostnames: "{{ $labels.hostnames | default $labels.name }}"
+          runbook_url: "docs/runbooks/slo-alerts.md#ingresscertificaterenewalfailed"
