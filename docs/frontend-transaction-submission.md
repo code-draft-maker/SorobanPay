@@ -73,3 +73,64 @@ The test suite in `frontend/src/components/SubscriptionForm.duplicate-click.test
 - Controlled promise rejection restores button state and preserves form field values.
 - Clean retry path after rejection transitions to terminal success.
 - Unmounting the component triggers the `AbortSignal` to prevent stale background completion.
+
+---
+
+## 4. End-to-End Subscription Example (Supported Frontend Helpers)
+
+The following minimal flow connects wallet setup, exact token unit conversion, transaction simulation/signing/submission, and confirmation polling using the supported frontend helpers:
+
+```ts
+import { connectWallet } from '../lib/wallet_manager';
+import { getTokenDecimals, parseTokenAmount } from '../lib/token_decimals';
+import { buildSignAndSubmitSubscribe } from '../lib/transaction_builder';
+import { pollForConfirmation } from '../lib/pollTransaction';
+
+export async function subscribeEndToEnd(options: {
+  contractId: string;
+  merchantAddress: string;
+  tokenContractId: string;
+  tokenSymbol: string;
+  humanAmount: string;
+  intervalSeconds: number;
+  networkPassphrase: string;
+  rpcUrl: string;
+  signal?: AbortSignal;
+}) {
+  // 1. Wallet setup (never log or persist secret keys)
+  const subscriberAddress = await connectWallet();
+
+  // 2. Convert human-readable amount to exact base token units (bigint)
+  const decimals = getTokenDecimals(options.tokenSymbol);
+  const amount = parseTokenAmount(options.humanAmount, decimals);
+  if (amount === null || amount <= 0n) {
+    throw new Error('Invalid subscription amount');
+  }
+
+  // 3. Build, simulate, sign (via Freighter), and submit to Soroban RPC
+  const { txHash, server } = await buildSignAndSubmitSubscribe(
+    {
+      subscriber: subscriberAddress,
+      merchant: options.merchantAddress,
+      token: options.tokenContractId,
+      amount,
+      intervalSeconds: options.intervalSeconds,
+    },
+    options.contractId,
+    subscriberAddress,
+    options.networkPassphrase,
+    options.rpcUrl,
+    options.signal,
+  );
+
+  // 4. Poll RPC until the transaction reaches a terminal ledger state
+  const confirmation = await pollForConfirmation(txHash, server);
+  return { txHash, confirmation };
+}
+```
+
+### Responsibility Boundaries
+
+- **Client (Frontend)**: Connects the user's wallet (`connectWallet`), converts display amounts to exact `bigint` token units (`getTokenDecimals` / `parseTokenAmount`), builds/simulates/signs/submits the transaction (`buildSignAndSubmitSubscribe`), and polls for ledger confirmation (`pollForConfirmation` or `useTransactionPoller`).
+- **Soroban Contract**: Serves as the single source of truth for on-chain subscription state, authorization (`require_auth`), and token allowance/transfer execution.
+- **Optional Backend**: May index contract events, serve cached read-only views, or trigger off-chain notifications/webhooks; it never holds user signing keys or overrides on-chain state.

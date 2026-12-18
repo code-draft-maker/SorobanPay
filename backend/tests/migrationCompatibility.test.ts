@@ -154,4 +154,30 @@ describe('migrationCompatibility', () => {
       expect(result.overridden).toBe(false);
     });
   });
+
+  describe('non-destructive recovery guardrails', () => {
+    it('allows additive expand migrations that keep N-1 compatibility', () => {
+      const result = evaluateMigrationGate([
+        {
+          file: '002_expand_recovery_safe.sql',
+          sql: 'ALTER TABLE payments ADD COLUMN recovery_note TEXT;',
+        },
+      ]);
+
+      expect(result.passed).toBe(true);
+      expect(result.incompatibleCount).toBe(0);
+    });
+
+    it('blocks destructive rollback scripts that drop columns or tables', () => {
+      const result = evaluateMigrationGate([
+        {
+          file: '002_down_destructive.sql',
+          sql: 'ALTER TABLE payments DROP COLUMN recovery_note;',
+        },
+      ]);
+
+      expect(result.passed).toBe(false);
+      expect(result.incompatibleCount).toBeGreaterThan(0);
+    });
+  });
 });
