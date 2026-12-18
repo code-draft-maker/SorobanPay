@@ -672,12 +672,77 @@ All endpoints return a consistent error schema:
 | 401 | `unauthorized` | Missing, invalid, or expired JWT |
 | 403 | `forbidden` | Authenticated but not authorized for this resource |
 | 404 | `not_found` | Resource does not exist |
+| 409 | `idempotency_conflict` | `Idempotency-Key` reused with a different request payload or in-flight |
 | 422 | `validation_error` | Request body failed validation |
 | 429 | `rate_limited` | Too many requests — back off and retry after `Retry-After` header |
 | 500 | `internal_error` | Unexpected server error |
 | 503 | `service_unavailable` | Dependency (Soroban RPC, database) temporarily unavailable |
 
 ---
+
+## Idempotent Retry Patterns for API Mutations
+
+Client timeouts and transient network errors (`503`, `429`, connection reset) can leave callers uncertain whether a mutation succeeded. Retrying blindly can duplicate side effects (such as sending duplicate notifications, re-initiating KYC, or creating duplicate webhook registrations).
+
+> **On-chain truth:** The Soroban smart contract is the source of truth for all on-chain subscription and payment state. API retries only govern backend HTTP mutations; always verify on-chain state (or the returned transaction hash) rather than assuming an API retry implies on-chain finality.
+
+### Supported routes and idempotency behavior
+
+| Method / Route | Naturally Idempotent | Retry Guidance |
+|---|---|---|
+| `GET`, `HEAD`, `OPTIONS` | Yes | Safe to retry with exponential backoff. |
+| `DELETE /api/retries` | Yes | Safe to retry; deleting an already-cleared retry state is a no-op. |
+| `DELETE /api/webhooks/:id` | Yes | Safe to retry; `404` on repeat means already deleted. |
+| `POST /api/webhooks` | With `Idempotency-Key` | Supply `Idempotency-Key` to prevent duplicate registrations. |
+| `POST /api/notifications/preferences` | Yes (upsert) | Safe to retry with the same payload. |
+| `POST /api/sms/send`, `POST /api/push/send` | **No** without key | **Never retry blindly.** Require `Idempotency-Key` or deduplicate by message ID. |
+| `POST /api/kyc/initiate`, `POST /api/data-import` | **No** without key | **Never retry blindly.** Supply `Idempotency-Key` before retrying on timeout. |
+| `POST /api/auth/token` | **No** | Do not retry; request a fresh challenge if signature/session fails. |
+
+### Key format, scope, and lifetime
+
+- **Header:** `Idempotency-Key: <key>`
+- **Format:** Opaque ASCII string, **16–128 characters** (recommended: UUID v4, e.g., `550e8400-e29b-41d4-a716-446655440000`). Do not embed secrets, JWTs, or PII in the key, and never log raw keys or authorization headers.
+- **Scope:** Keys are scoped to `(tenant/merchant_id, HTTP_METHOD, route_path)`. Reusing the same key across different routes or tenants does not collide.
+- **Lifetime (TTL):** **24 hours** from initial receipt. After expiration, the key may be purged and a subsequent request with the same key is treated as a new mutation.
+
+### Conflict and error responses
+
+- **`409 Conflict` (`idempotency_conflict`):** Returned when the same `Idempotency-Key` is reused with a different request body/parameters, or while the original request is still in-flight. **Do not retry** with the same key; inspect the original request or generate a new key only if a new mutation is intended.
+- **`400 Bad Request` / `422 Unprocessable Entity`:** Malformed `Idempotency-Key` (empty, >128 chars, or non-ASCII). Fix the key format; do not retry as-is.
+- **`429 Too Many Requests` / `503 Service Unavailable`:** Safe to retry **only** for idempotent requests or `POST` requests carrying a valid `Idempotency-Key`, honoring `Retry-After` if present.
+
+### Language-neutral retry example
+
+```text
+function sendMutationWithSafeRetry(method, path, body, idempotencyKey, maxAttempts = 3):
+  isNaturallyIdempotent = method in ["GET", "HEAD", "OPTIONS", "PUT", "DELETE"]
+  canSafelyRetry = isNaturallyIdempotent or (idempotencyKey != null)
+
+  for attempt in 1 .. maxAttempts:
+    headers = { "Authorization": "Bearer <JWT>" }
+    if idempotencyKey != null:
+      headers["Idempotency-Key"] = idempotencyKey
+
+    response = httpRequest(method, path, headers, body)
+
+    if response.status >= 200 and response.status < 300:
+      return response
+
+    // Never retry client errors or idempotency conflicts
+    if response.status in [400, 401, 403, 404, 409, 422]:
+      throw NonRetryableError(response.status, response.error.code)
+
+    // Never retry a non-idempotent request blindly on timeout or 5xx
+    if not canSafelyRetry:
+      throw UnsafeToRetryError("Non-idempotent mutation failed without Idempotency-Key")
+
+    if attempt == maxAttempts:
+      throw MaxRetriesExceededError(response.status)
+
+    waitSeconds = response.headers["Retry-After"] ?? (2 ^ (attempt - 1)) + randomJitter(0, 0.5)
+    sleep(waitSeconds)
+```
 
 ---
 
