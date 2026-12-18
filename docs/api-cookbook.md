@@ -3,7 +3,8 @@
 A collection of practical, copy-paste-ready recipes for the most common SorobanPay backend tasks. Every recipe includes a `curl` command and a JavaScript (`fetch`) equivalent, plus the response schema.
 
 > **Base URL**: Replace `https://api.sorobanpay.example.com` with your actual backend URL.  
-> **Authentication**: Recipes 2–8 require a valid `Authorization: Bearer <jwt>` header obtained from Recipe 1.
+> **Authentication**: Recipes 2–8 require a valid `Authorization: Bearer <jwt>` header obtained from Recipe 1.  
+> **Pagination**: See the [Merchant API Pagination Guide](./pagination-guide.md) for cursor stability, empty-page handling, and restart recovery.
 
 ---
 

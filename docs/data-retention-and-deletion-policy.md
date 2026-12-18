@@ -1,6 +1,6 @@
 # SorobanPay — Data Retention and Deletion Policy
 
-This policy governs the retention, archiving, and deletion of application records across the SorobanPay backend, relational database, caching layers, and external integrations.
+This policy governs the retention, archiving, and deletion of application records across the SorobanPay backend, relational database, caching layers, and external integrations. For a quick-reference inventory of where data is on-chain, indexed, cached, or logged, see the [User-Data Map for Support and Privacy Requests](./user-data-map.md).
 
 ---
 
