@@ -363,6 +363,27 @@ is clear.
 
 ---
 
+## 10. Worked Examples: 0-, 6-, and 7-Decimal Conversions
+
+Each example below traces a user-entered display amount through `parseTokenAmount(display, decimals)` in `frontend/src/lib/token_decimals.ts`, the Backend REST/GraphQL API payload, and the Soroban contract `i128` argument.
+
+| Precision | Display Input | `parseTokenAmount` (`bigint`) | API Representation (`string`) | Contract `i128` | Notes |
+|---|---|---|---|---|---|
+| **0 decimals** | `"42"` | `42n` | `"42"` | `42` | Whole units only; `1` display unit = `1` base unit |
+| **6 decimals** | `"5.50"` | `5_500_000n` | `"5500000"` | `5500000` | Standard 6-decimal stablecoin (`5.50 × 10^6`) |
+| **7 decimals** | `"5.1234567"` | `51_234_567n` | `"51234567"` | `51234567` | Stellar native / SAC (`5.1234567 × 10^7`) |
+
+### Rounding Policy & Invalid Precision Behavior
+
+- **User → Base Units (Truncation / Floor):** When scaling down between precisions (e.g., `convertDecimals(10_555_555n, 7, 6)`), sub-unit digits are truncated toward zero (`1_055_555n`), never rounded up.
+- **Excess Fractional Digits (Rejected):** `parseTokenAmount(input, decimals)` rejects inputs whose fractional part exceeds `decimals` by returning `null`:
+  - `parseTokenAmount("100.5", 0)` → `null` (fractional digits not allowed for 0-decimal tokens)
+  - `parseTokenAmount("1.1234567", 6)` → `null` (7 fractional digits exceed 6-decimal precision)
+  - `parseTokenAmount("0.00000001", 7)` → `null` (8 fractional digits exceed 7-decimal precision)
+- **API Boundary:** The REST/GraphQL API accepts only string-encoded integer base units (e.g., `"5500000"`) and rejects IEEE-754 JSON floats to prevent precision loss.
+
+---
+
 ## See Also
 
 - [docs/contract-api.md](./contract-api.md) — full `subscribe` parameter reference
