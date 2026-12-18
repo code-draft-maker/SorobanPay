@@ -14,6 +14,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import SubscriptionForm from "@/components/SubscriptionForm";
 import ContractFooter from "@/components/ContractFooter";
+import { WorkflowPageHeader } from "@/components/WorkflowPageHeader";
 import { useWallet } from "@/hooks/useWallet";
 
 // ─── Stellar address patterns ─────────────────────────────────────────────────
@@ -66,10 +67,11 @@ function SubscribePageInner() {
   return (
     <main className="min-h-screen flex flex-col items-center px-4 py-12">
       {/* Header */}
-      <div className="w-full max-w-lg mb-8 text-center">
-        <h1 className="text-4xl font-extrabold tracking-tight mb-2">SorobanPay</h1>
-        <p className="text-gray-400 text-sm">Decentralized recurring payments on Stellar</p>
-      </div>
+      <WorkflowPageHeader
+        title="Create Subscription"
+        subtitle="Authorize recurring payments on Stellar"
+        maxWidthClass="max-w-lg"
+      />
 
       {/* Pre-filled banner */}
       {hasPrefilledParams && (
