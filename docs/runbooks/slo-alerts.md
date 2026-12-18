@@ -58,3 +58,16 @@ Prometheus rules are defined in [deploy/prometheus/slo-rules.yml](../../deploy/p
   1. Check `webhook-worker` queue depth and retry backlog.
   2. Identify failing or slow merchant webhook endpoints causing retry amplification.
 - **Mitigation:** Scale `webhook-worker` replicas or circuit-break/rate-limit persistently failing merchant endpoints.
+
+---
+
+## Kubernetes Capacity & Scaling Dashboard
+
+Workload capacity for `api`, `indexer`, and `webhook-worker` is visualized in [deploy/grafana/sorobanpay-capacity-dashboard.json](../../deploy/grafana/sorobanpay-capacity-dashboard.json).
+
+| Signal | Workloads | Warning Threshold | Critical Threshold |
+| --- | --- | --- | --- |
+| CPU Usage vs Requested | `api`, `indexer`, `webhook-worker` | `>= 70%` (HPA scale-up) | `>= 85%` |
+| Memory Usage vs Requested | `api`, `indexer`, `webhook-worker` | `>= 80%` (HPA secondary) | `>= 90%` |
+| Pod Restarts (15m) | `api`, `indexer`, `webhook-worker` | `>= 1` | `>= 3` |
+| HPA Replicas | `sorobanpay-api` | `>= 8` | `>= 10` (max) |
