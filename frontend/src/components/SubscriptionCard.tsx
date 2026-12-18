@@ -24,11 +24,17 @@ import {
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
+export type MerchantNameSource = 'verified' | 'user';
+
 export interface SubscriptionCardProps {
   /** Subscriber Stellar G-address */
   subscriber: string;
   /** Merchant Stellar G-address */
   merchant: string;
+  /** Optional recognizable merchant name */
+  merchantName?: string;
+  /** Provenance of merchantName; defaults to 'user' so unverified labels never imply verification */
+  merchantNameSource?: MerchantNameSource;
   /** Token contract C-address */
   token: string;
   /** Payment amount in token's smallest unit (stroops) as BigInt */
@@ -69,6 +75,8 @@ function isOverdue(unixSeconds: number): boolean {
 export default function SubscriptionCard({
   subscriber,
   merchant,
+  merchantName,
+  merchantNameSource = 'user',
   token,
   amount,
   interval,
@@ -83,6 +91,8 @@ export default function SubscriptionCard({
   const [showConfirm, setShowConfirm] = useState(false);
 
   const overdue = isOverdue(nextPayment);
+  const trimmedMerchantName = merchantName?.trim() || '';
+  const isVerifiedName = Boolean(trimmedMerchantName) && merchantNameSource === 'verified';
 
   const handleCancelClick = useCallback(() => {
     setCancelError(null);
@@ -128,7 +138,9 @@ export default function SubscriptionCard({
             Cancelled
           </span>
         </div>
-        <p className="text-sm text-gray-500 font-mono">{truncateAddress(merchant, 8)}</p>
+        <p className="text-sm text-gray-500 font-mono">
+          {trimmedMerchantName ? `${trimmedMerchantName} (${truncateAddress(merchant, 8)})` : truncateAddress(merchant, 8)}
+        </p>
       </article>
     );
   }
@@ -145,6 +157,23 @@ export default function SubscriptionCard({
             <p className="text-xs text-gray-500 uppercase tracking-wide font-semibold mb-1">
               Merchant
             </p>
+            {trimmedMerchantName && (
+              <div className="flex items-center gap-2 mb-1 min-w-0">
+                <p className="text-white text-sm font-semibold truncate" title={trimmedMerchantName}>
+                  {trimmedMerchantName}
+                </p>
+                <span
+                  className={
+                    isVerifiedName
+                      ? 'flex-shrink-0 inline-flex items-center rounded-full bg-blue-900/40 border border-blue-700/50 px-2 py-0.5 text-[11px] font-medium text-blue-300'
+                      : 'flex-shrink-0 inline-flex items-center rounded-full bg-gray-800 border border-gray-700 px-2 py-0.5 text-[11px] font-medium text-gray-300'
+                  }
+                  aria-label={isVerifiedName ? 'Verified merchant name' : 'User-provided merchant name'}
+                >
+                  {isVerifiedName ? 'Verified' : 'Saved label'}
+                </span>
+              </div>
+            )}
             <div className="flex items-center gap-1.5 min-w-0">
               <p
                 className="font-mono text-white text-sm truncate"
