@@ -74,3 +74,8 @@ cargo install --locked stellar-cli --features opt
 **`PaymentNotDue` not returned on second payment**
 
 This is expected if the local node's ledger timestamp advanced more than `INTERVAL` seconds between the first and second payment. The test logs a warning but does not fail.
+
+## Toolchain Version Drift Check
+
+Supported Node.js, Rust, and Stellar CLI versions are declared in `config/toolchain-versions.json`.
+Run `node scripts/check-toolchain-drift.mjs` to verify that `.devcontainer/devcontainer.json`, `.github/workflows/*.yml`, and `Dockerfile`s match the declared versions.
