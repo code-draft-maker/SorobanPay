@@ -248,3 +248,8 @@ src/lib/transaction_builder.timeout.test.ts
 src/lib/transaction_builder.rpc-failures.test.ts
 src/lib/transaction_builder.scval.test.ts        # ScVal encoding edge cases
 ```
+
+
+## Transaction Activity Persistence
+
+`App.tsx` wraps the router with `TransactionActivityProvider` and renders `TransactionActivityCenter` outside `<Routes>` so pending and finalized transaction statuses remain visible across route changes, linked to their original transaction hash and network, and can be dismissed once finalized.
