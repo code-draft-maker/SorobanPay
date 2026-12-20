@@ -86,117 +86,35 @@ export class EventIndexer {
     this.server = new rpc.Server(rpcUrl);
   }
 
-  /** Inject a RetryScheduler after construction (avoids circular imports). */
-  setRetryScheduler(scheduler: RetryScheduler): void {
-    this.retryScheduler = scheduler;
-  }
-
-  // ─── BE-51: Continuous polling with cursor-based pagination ────────────────
-
   /**
-   * Start a polling loop that calls fetchAndStoreEventsWithCursor() every
-   * `intervalMs` milliseconds (default: 10 seconds).
-   *
-   * The cursor is loaded from the IndexerState table on startup and persisted
-   * after each successful batch so restarts resume exactly where they left off.
+   * Returns the last processed ledger by reading MAX(ledgerTimestamp) from the
+   * Event table. Returns 0 when no events have been stored yet.
    */
-  startPolling(intervalMs = 10_000): void {
-    this._stopped = false;
-    console.log(`[indexer] Starting cursor-based polling (interval: ${intervalMs}ms)`);
-
-    const tick = async () => {
-      if (this._stopped) return;
-      try {
-        await this.fetchAndStoreEventsWithCursor();
-      } catch (err) {
-        console.error('[indexer] Poll cycle error:', err);
-      }
-      if (!this._stopped) {
-        this._pollingTimer = setTimeout(tick, intervalMs);
-      }
-    };
-
-    // Run immediately on start, then schedule subsequent ticks
-    tick();
-  }
-
-  /** Stop the polling loop gracefully. Waits for the in-flight tick to finish. */
-  stopPolling(): void {
-    this._stopped = true;
-    if (this._pollingTimer) {
-      clearTimeout(this._pollingTimer);
-      this._pollingTimer = null;
-    }
-    console.log('[indexer] Polling stopped.');
+  async getCheckpoint(): Promise<number> {
+    const result = await prisma.event.findFirst({
+      orderBy: { ledgerTimestamp: 'desc' },
+      select: { ledgerTimestamp: true },
+    });
+    if (!result) return 0;
+    return Number(result.ledgerTimestamp);
   }
 
   /**
-   * Fetch one batch of events using cursor-based pagination.
-   *
-   * - Loads the last saved cursor from IndexerState on the first call.
-   * - Uses the cursor to request only events after the last processed position.
-   * - Saves the new cursor after each successful batch.
-   * - Retries on transient RPC errors with exponential backoff.
+   * Returns the safe ledger from which replay should start.
+   * Subtracts `buffer` (default 2) from `checkpoint` to cover in-flight events
+   * that may have been fetched but not yet written before a crash.
+   * Never returns a value below 0.
    */
-  async fetchAndStoreEventsWithCursor(): Promise<void> {
-    const cursor = await indexerStateService.getLastCursor();
-    const lastLedger = await indexerStateService.getLastProcessedLedger();
-
-    await withBackoff(
-      () => this._fetchBatch(cursor, lastLedger),
-      {
-        maxRetries: 5,
-        baseDelayMs: 1_000,
-        maxDelayMs: 60_000,
-        isRetryable: isRpcRetryable,
-        onRetry: (attempt, err) => {
-          console.warn(
-            `[indexer] RPC error, retry ${attempt}/5: ${(err as Error)?.message ?? err}`,
-          );
-        },
-      },
-    );
-  }
-
-  private async _fetchBatch(cursor: string | null, lastLedger: number): Promise<void> {
-    const filters: rpc.Api.EventFilter[] = [
-      { type: 'contract', contractIds: [this.contractId] },
-    ];
-
-    const eventsRequest: rpc.Api.GetEventsRequest = cursor
-      ? { filters, cursor, limit: 100 }
-      : { filters, startLedger: Math.max(lastLedger, 1), limit: 100 };
-
-    const eventsResponse = await this.server.getEvents(eventsRequest);
-    const events = eventsResponse.events ?? [];
-
-    if (events.length === 0) {
-      console.log('[indexer] No new events.');
-      return;
-    }
-
-    console.log(`[indexer] Processing batch of ${events.length} events`);
-
-    let newCursor: string | null = cursor;
-    let newLedger = lastLedger;
-
-    for (const event of events) {
-      await this.processEvent(event);
-      // Each event's id is "ledger:txIndex:eventIndex" — use as cursor
-      if (event.id) newCursor = event.id;
-      const eventLedger = Number(event.ledger);
-      if (eventLedger > newLedger) newLedger = eventLedger;
-    }
-
-    // Persist cursor so restarts resume from here
-    await indexerStateService.saveState(newCursor, newLedger);
-    console.log(`[indexer] Cursor saved: ${newCursor}, ledger: ${newLedger}`);
+  getSafeReplayLedger(checkpoint: number, buffer: number = 2): number {
+    return Math.max(0, checkpoint - buffer);
   }
 
   /**
-   * Fetch events from Soroban RPC and store them.
-   * Wrapped in a root OTel span 'rpc.poll_cycle'.
-   * @deprecated Use fetchAndStoreEventsWithCursor() for cursor-based resumability.
+   * Fetches events from the Soroban RPC and stores them in the database.
+   *
+   * When `startLedger` is omitted the method auto-resolves it from the current
+   * checkpoint minus the replay buffer, so a process restart after a crash
+   * requires no operator intervention.
    */
   async fetchAndStoreEvents(startLedger?: number): Promise<void> {
     await withSpan(
@@ -249,8 +167,34 @@ export class EventIndexer {
 
   private async processEvent(event: rpc.Api.EventResponse): Promise<void> {
     try {
-      const topics = event.topic; // already decoded xdr.ScVal[]
-      if (!topics || topics.length < 2) {
+      // Auto-resolve start ledger from checkpoint when not supplied
+      let resolvedStartLedger = startLedger;
+      if (resolvedStartLedger === undefined) {
+        const checkpoint = await this.getCheckpoint();
+        resolvedStartLedger = this.getSafeReplayLedger(checkpoint);
+      }
+
+      let events: SorobanRpc.GetEventsResponse = {
+        events: [],
+        latestLedger: 0,
+      };
+
+      // Fetch events for the contract
+      const eventsResponse = await this.server.getEvents({
+        startLedger: resolvedStartLedger,
+        filters: [
+          {
+            type: 'contract',
+            contractIds: [this.contractId],
+          },
+        ],
+        limit: 100,
+      });
+
+      events = eventsResponse;
+
+      if (!events.events || events.events.length === 0) {
+        console.log('No new events found');
         return;
       }
 
