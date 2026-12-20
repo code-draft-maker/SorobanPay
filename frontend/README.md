@@ -226,6 +226,21 @@ that needs it.
 | `ShareQRCode` | `src/components/ShareQRCode.tsx` | Generates a QR code for a subscription payment link |
 | `AddressBook` | `src/components/AddressBookModal.tsx` | Saved label ↔ address pairs, persisted in localStorage |
 
+## Merchant payment reports
+
+Open `/reports` with a connected merchant wallet to view payments for that
+wallet. Choose the inclusive date range and status, then select **Authorize
+reports with Freighter**. Freighter signs a one-time API challenge; the
+resulting short-lived API token is kept in memory only and is cleared when the
+connected wallet changes. No wallet secret or token is written to browser
+storage or logs.
+
+The report table and **Export CSV** use the same merchant, date, and status
+filters. CSV exports are streamed by the API; browsers with the File System
+Access API can save the stream without buffering the full file. Other browsers
+use a standard blob download. Amounts remain decimal strings in the display,
+and the CSV contains both human-readable and raw integer amounts.
+
 ---
 
 ## Running tests

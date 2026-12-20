@@ -16,7 +16,8 @@
  *    large exports (>10 000 rows) never buffer the full dataset in memory.
  *  - RFC 4180-compliant CSV with proper quoting/escaping.
  *  - Rate-limited to 1 request per minute per IP (exportLimiter).
- *  - JWT auth middleware placeholder (uncomment when BE-55 is merged).
+ *  - Merchant JWT identity is enforced by the mounted middleware and checked
+ *    against the requested merchant before report data is returned.
  *
  * CSV columns:
  *   Date, Subscriber, Token, Amount (human-readable), Amount (raw), Tx Hash, Status
@@ -64,6 +65,13 @@ const CSV_HEADERS = [
   'Tx Hash',
   'Status',
 ];
+
+function reportDate(value: string, endOfDate: boolean): Date {
+  if (endOfDate && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(`${value}T23:59:59.999Z`);
+  }
+  return new Date(value);
+}
 
 /** Escape a single CSV cell value per RFC 4180. */
 function escapeCsvCell(value: string): string {
@@ -176,6 +184,16 @@ router.get(
   async (req: Request, res: Response): Promise<void> => {
     const query = (req as any).validatedQuery as ReportQuery;
     const reqLog = (req as any).log ?? console;
+    const authenticatedMerchant = res.locals.merchantAddress as string | undefined;
+
+    if (!authenticatedMerchant) {
+      res.status(401).json({ error: 'Merchant authentication required' });
+      return;
+    }
+    if (authenticatedMerchant !== query.merchant) {
+      res.status(403).json({ error: 'Merchant does not match authenticated account' });
+      return;
+    }
 
     reqLog.info({
       event: 'report.export.start',
@@ -207,8 +225,8 @@ router.get(
 
     if (query.from || query.to) {
       where.createdAt = {};
-      if (query.from) (where.createdAt as any).gte = new Date(query.from);
-      if (query.to) (where.createdAt as any).lte = new Date(query.to);
+      if (query.from) (where.createdAt as any).gte = reportDate(query.from, false);
+      if (query.to) (where.createdAt as any).lte = reportDate(query.to, true);
     }
 
     if (query.status === 'success') {
