@@ -1,5 +1,13 @@
 # SorobanPay Backend
 
+## Outbound provider timeout configuration
+
+RPC, webhook, SMS, and push provider calls use bounded operation timeouts.
+Configure SMS and push provider limits with `SMS_PROVIDER_TIMEOUT_MS` and
+`PUSH_PROVIDER_TIMEOUT_MS` (10 seconds by default). Timeout failures are surfaced
+as provider request errors so workers can apply existing retry and recovery behavior
+rather than occupying capacity indefinitely.
+
 Backend service for merchant payout scheduling and event indexing for SorobanPay.
 
 ## Features

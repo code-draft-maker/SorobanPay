@@ -1,5 +1,14 @@
 # Database Migration Compatibility and Rollout Matrix
 
+## Startup schema compatibility
+
+Backend roles verify their minimum migration set before opening the HTTP listener.
+Set `SERVICE_ROLE` to `api`, `indexer`, or `retry_worker` to use the role defaults,
+or set `REQUIRED_MIGRATION_VERSIONS` to a comma-separated list of migration name
+fragments. An incompatible deployment stops with an actionable missing-migration
+message. Apply the pending migrations and restart the role; do not bypass this
+check for rolling deployments.
+
 This document defines the schema migration lifecycle for SorobanPay's PostgreSQL database (managed via Prisma). It establishes the compatibility matrix for supported upgrade paths, identifies incompatible downgrade cases, defines backup expectations, and specifies pre-deploy and post-deploy verification commands for release checklists.
 
 ---

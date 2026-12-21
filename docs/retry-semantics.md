@@ -1,5 +1,14 @@
 # SorobanPay — execute_payment Retry Semantics
 
+## Backend operator queue controls
+
+Authorized operators can pause or resume the payment retry queue through
+`POST /api/v1/admin/retry-queue/pause` and
+`POST /api/v1/admin/retry-queue/resume`. Both requests require an admin bearer
+token and a non-empty `reason` in the JSON body. Queue state and the most recent
+100 audit entries are available from `GET /api/v1/admin/retry-queue/state`.
+Pausing preserves queued jobs; it does not cancel or discard them.
+
 Complete guide for merchants on when and how to retry `execute_payment` after a
 failed token transfer or insufficient allowance, including failure taxonomy,
 detection methods, retry decision trees, and back-off strategies.
