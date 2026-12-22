@@ -35,11 +35,19 @@ import { SubscriptionFormErrorSummary } from "@/components/SubscriptionFormInput
 
 import { useState, useEffect, useCallback, useRef, type FormEvent } from "react";
 import { useWallet } from "@/hooks/useWallet";
+import { useNetworkMismatch } from "@/hooks/useNetworkMismatch";
+import { NetworkMismatchBanner } from "@/components/NetworkMismatchBanner";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { SkeletonForm } from "@/components/Skeleton";
 import { downloadReceipt, type ReceiptData } from "@/components/SubscriptionReceipt";
 import { ShareQRCode } from "@/components/ShareQRCode";
 import { FeeEstimate } from "@/components/FeeEstimate";
+import {
+  useSimulateFee,
+  stroopsToXlm,
+  type SimulateFeeStatus,
+  type SimulateFeeBreakdown,
+} from "@/hooks/useSimulateFee";
 import {
   getPersistedFormData,
   persistFormData,
@@ -88,7 +96,7 @@ type PauseState = 'active' | 'pausing' | 'paused' | 'resuming';
 
 // ─── Shared input className (larger py for ≥48px touch target on mobile) ─────
 const inputCls =
-  "w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-3 text-base " +
+  "w-full min-w-0 max-w-full rounded-lg bg-gray-800 border border-gray-700 px-4 py-3 text-base " +
   "text-white placeholder-gray-500 " +
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 " +
   "disabled:opacity-50 min-h-[48px] transition-all duration-150";
@@ -519,10 +527,11 @@ function SuccessCard({
         <p className="text-gray-400 text-xs mb-1.5 font-medium">
           Transaction hash
         </p>
-        <div className="flex items-center gap-2 flex-wrap">
-          <p className="text-gray-200 break-all font-mono text-xs leading-relaxed flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <p className="min-w-0 flex-1 truncate text-gray-200 font-mono text-xs leading-relaxed" title={data.txHash}>
             {data.txHash}
           </p>
+          <CopyButton text={data.txHash} label="Copy tx hash" />
           <a
             href={`${explorerBase}/${data.txHash}`}
             target="_blank"
@@ -766,37 +775,61 @@ function AllowanceWarning({
 
 // ─── Confirmation modal ────────────────────────────────────────────────────────
 
-function ConfirmModal({
-  merchantAddress,
-  tokenAddress,
-  amount,
-  interval,
-  allowanceResult,
-  onConfirm,
-  onCancel,
-}: {
+export interface ConfirmModalProps {
+  subscriberAddress: string;
   merchantAddress: string;
   tokenAddress: string;
   amount: string;
   interval: string;
+  networkPassphrase?: string;
+  feeStatus: SimulateFeeStatus;
+  minResourceFee: string | null;
+  feeBreakdown: SimulateFeeBreakdown | null;
+  feeError: string | null;
   allowanceResult: AllowanceResult | null;
+  onRetrySimulation: () => void;
   onConfirm: () => void;
   onCancel: () => void;
-}) {
+}
+
+export function ConfirmModal({
+  subscriberAddress,
+  merchantAddress,
+  tokenAddress,
+  amount,
+  interval,
+  networkPassphrase = NETWORK_PASSPHRASE,
+  feeStatus,
+  minResourceFee,
+  feeBreakdown,
+  feeError,
+  allowanceResult,
+  onRetrySimulation,
+  onConfirm,
+  onCancel,
+}: ConfirmModalProps) {
   // Issue #21 — truncate long addresses for mobile-friendly display
   const truncate = (addr: string) =>
-    addr.length > 16 ? `${addr.slice(0, 8)}…${addr.slice(-6)}` : addr;
+    addr && addr.length > 16 ? `${addr.slice(0, 8)}…${addr.slice(-6)}` : addr;
 
   const days = Math.round(Number(interval) / 86400);
+
+  const isSimulationLoading = feeStatus === 'loading';
+  const isSimulationError = feeStatus === 'error';
+  const isSimulationSuccess = feeStatus === 'success';
+
+  // Signing is allowed ONLY when simulation succeeds
+  const canConfirm = isSimulationSuccess;
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-title"
       aria-describedby="confirm-subtitle"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4 overflow-y-auto"
     >
-      <div className="w-full max-w-md bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl p-6 space-y-5 text-white">
+      <div className="w-full max-w-lg bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl p-6 space-y-5 text-white my-8">
         {/* Issue #21 — header with icon for clarity */}
         <div className="flex items-center gap-3">
           <span className="text-2xl flex-shrink-0" aria-hidden="true">📋</span>
@@ -812,19 +845,10 @@ function ConfirmModal({
               Review your subscription
             </h3>
             <p id="confirm-subtitle" className="text-sm text-gray-400 mt-0.5">
-              Confirm the details below before calling Freighter.
+              Review transaction details and simulated network fees before signing.
             </p>
           </div>
         </div>
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-    >
-      <div className="w-full max-w-md bg-gray-900 border border-gray-700 rounded-2xl shadow-2xl p-6 space-y-5 text-white">
-        <h3 id="confirm-title" className="text-lg font-bold">
-          Confirm subscription
-        </h3>
-        <p className="text-sm text-gray-400">
-          Review the details before authorizing the on-chain transaction.
-        </p>
 
         {/* Low-allowance warning inside the confirmation dialog */}
         {allowanceResult && !allowanceResult.sufficient && (
@@ -834,51 +858,154 @@ function ConfirmModal({
           />
         )}
 
-        {/* Issue #21 — full summary: merchant, token, amount, interval */}
-        <dl className="bg-gray-800/60 rounded-lg divide-y divide-gray-700 text-sm">
-          {[
-            { label: "Merchant address", value: merchantAddress, truncated: truncate(merchantAddress), full: merchantAddress },
-            { label: "Token address",    value: tokenAddress,    truncated: truncate(tokenAddress),    full: tokenAddress },
-            { label: "Amount",           value: `${amount} tokens`, truncated: `${amount} tokens`,       full: null },
-            { label: "Interval",         value: `Every ${days} day${days !== 1 ? "s" : ""}`, truncated: `Every ${days} day${days !== 1 ? "s" : ""} (${Number(interval).toLocaleString()} s)`, full: null },
-          ].map(({ label, truncated, full }) => (
-            <div key={label} className="flex flex-col gap-0.5 px-4 py-3">
-              <dt className="text-xs text-gray-400 font-medium">{label}</dt>
-              <dd
-                className="font-mono text-xs text-gray-100 break-all"
-                title={full ?? undefined}
-              >
-                {truncated}
-        <dl className="bg-gray-800/60 rounded-lg divide-y divide-gray-700 text-sm">
-          {[
-            ["Merchant", merchantAddress],
-            ["Token", tokenAddress],
-            ["Amount", `${amount} tokens`],
-            ["Interval", `${days} day${days !== 1 ? "s" : ""} (${interval} s)`],
-          ].map(([label, value]) => (
-            <div key={label} className="flex flex-col gap-0.5 px-4 py-3">
-              <dt className="text-xs text-gray-400 font-medium">{label}</dt>
-              <dd className="break-all font-mono text-xs text-gray-100">
-                {value}
-              </dd>
+        {/* Issue #21 — full summary: subscriber, network, merchant, token, amount, interval */}
+        <div className="space-y-1.5">
+          <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+            Transaction Details
+          </span>
+          <dl className="bg-gray-800/60 rounded-lg divide-y divide-gray-700 text-sm">
+            {[
+              { label: "Account (Subscriber)", value: subscriberAddress, truncated: truncate(subscriberAddress), full: subscriberAddress },
+              { label: "Network",              value: networkPassphrase, truncated: networkPassphrase,            full: networkPassphrase },
+              { label: "Merchant address",     value: merchantAddress,   truncated: truncate(merchantAddress),    full: merchantAddress },
+              { label: "Token address",        value: tokenAddress,      truncated: truncate(tokenAddress),       full: tokenAddress },
+              { label: "Amount",               value: `${amount} tokens`, truncated: `${amount} tokens`,          full: null },
+              { label: "Billing Interval",     value: `Every ${days} day${days !== 1 ? "s" : ""}`, truncated: `Every ${days} day${days !== 1 ? "s" : ""} (${Number(interval).toLocaleString()} s)`, full: null },
+            ].map(({ label, truncated, full }) => (
+              <div key={label} className="flex flex-col gap-0.5 px-4 py-2.5">
+                <dt className="text-xs text-gray-400 font-medium">{label}</dt>
+                <dd
+                  className="font-mono text-xs text-gray-100 break-all"
+                  title={full ?? undefined}
+                >
+                  {truncated}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+
+        {/* Simulation Preview Section */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
+              Simulation Preview
+            </span>
+            {isSimulationSuccess && (
+              <span className="inline-flex items-center text-xs font-medium text-emerald-400 gap-1">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                Simulation Passed
+              </span>
+            )}
+          </div>
+
+          {isSimulationLoading && (
+            <div
+              data-testid="simulation-loading"
+              className="p-4 bg-gray-800/40 border border-blue-500/30 rounded-lg flex items-center gap-3 text-sm text-blue-300"
+            >
+              <div className="w-4 h-4 border-2 border-blue-400 border-t-transparent rounded-full animate-spin" />
+              <span>Simulating transaction on Soroban RPC...</span>
             </div>
-          ))}
-        </dl>
+          )}
+
+          {isSimulationError && (
+            <div
+              data-testid="simulation-error"
+              className="p-4 bg-red-950/40 border border-red-500/50 rounded-lg space-y-3"
+            >
+              <div className="flex items-start gap-2 text-red-300 text-sm">
+                <span className="text-red-400 text-base font-bold" aria-hidden="true">⚠️</span>
+                <div className="flex-1">
+                  <p className="font-semibold text-red-200">Simulation Failed</p>
+                  <p className="text-xs text-red-300 mt-1 break-words">
+                    {feeError || 'The transaction simulation failed. Signing is blocked to protect your account.'}
+                  </p>
+                  <p className="text-xs text-red-400/80 mt-1">
+                    Signing is blocked until simulation succeeds. You can retry simulation without losing entered form data.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onRetrySimulation}
+                data-testid="retry-simulation-btn"
+                className="w-full py-2 px-3 text-xs font-semibold bg-red-900/60 hover:bg-red-800/70 active:bg-red-950 border border-red-600/60 rounded-md text-red-100 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>🔄</span>
+                <span>Retry Simulation</span>
+              </button>
+            </div>
+          )}
+
+          {isSimulationSuccess && minResourceFee && (
+            <div
+              data-testid="simulation-success"
+              className="p-4 bg-gray-800/60 border border-gray-700 rounded-lg space-y-2 text-sm"
+            >
+              <div className="flex justify-between items-baseline">
+                <span className="text-xs text-gray-400">Estimated Resource Fee:</span>
+                <span className="font-mono text-sm font-semibold text-emerald-400">
+                  {stroopsToXlm(minResourceFee)} XLM
+                  <span className="text-xs text-gray-400 ml-1">
+                    ({Number(minResourceFee).toLocaleString()} stroops)
+                  </span>
+                </span>
+              </div>
+              {feeBreakdown && (
+                <div className="pt-2 border-t border-gray-700/60 grid grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <span className="text-gray-400 block text-[11px]">Instructions</span>
+                    <span className="font-mono text-gray-200">
+                      {feeBreakdown.instructions.toLocaleString()}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-gray-400 block text-[11px]">Read Bytes</span>
+                    <span className="font-mono text-gray-200">
+                      {feeBreakdown.readBytes.toLocaleString()} B
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-gray-400 block text-[11px]">Write Bytes</span>
+                    <span className="font-mono text-gray-200">
+                      {feeBreakdown.writeBytes.toLocaleString()} B
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {feeStatus === 'idle' && (
+            <div className="p-3 bg-gray-800/30 border border-gray-700/50 rounded-lg text-xs text-gray-400">
+              Awaiting transaction simulation before signing can proceed.
+            </div>
+          )}
+        </div>
 
         {/* Issue #21 — Go Back first in tab order (logical: cancel before confirm) */}
-        <div className="flex gap-3 pt-1">
+        <div className="flex gap-3 pt-2">
           <button
+            type="button"
             onClick={onCancel}
-            className="flex-1 rounded-lg border border-gray-600 bg-gray-800/50 text-gray-300 hover:bg-gray-700 active:bg-gray-800 py-3 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500"
+            data-testid="confirm-go-back-btn"
+            className="flex-1 rounded-lg border border-gray-600 bg-gray-800/50 text-gray-300 hover:bg-gray-700 active:bg-gray-800 py-3 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-500 cursor-pointer"
           >
             Go Back
           </button>
           <button
+            type="button"
             onClick={onConfirm}
-            className="flex-1 rounded-lg bg-blue-600 hover:bg-blue-500 active:bg-blue-700 py-3 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+            disabled={!canConfirm}
+            data-testid="confirm-authorize-btn"
+            className={`flex-1 rounded-lg py-3 text-sm font-semibold transition-colors focus:outline-none focus-visible:ring-2 ${
+              canConfirm
+                ? 'bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white focus-visible:ring-blue-400 cursor-pointer'
+                : 'bg-gray-700/60 text-gray-400 cursor-not-allowed border border-gray-600/40'
+            }`}
           >
             Confirm &amp; Authorize
-            Confirm & Authorize
           </button>
         </div>
       </div>
@@ -1003,6 +1130,7 @@ interface TxErrorInfo {
   summary: string;
   fix: string;
   raw: string;
+  category?: string;
 }
 
 /**
@@ -1021,6 +1149,7 @@ function classifyError(err: unknown): TxErrorInfo {
     summary: normalized.summary,
     fix:     normalized.action,
     raw:     normalized.rawMessage,
+    category: normalized.failureCategory,
   };
 }
 
@@ -1428,6 +1557,7 @@ export interface SubscriptionFormProps {
 
 export default function SubscriptionForm({ initialValues }: SubscriptionFormProps = {}) {
   const { publicKey, isCheckingFreighter, freighterInstalled } = useWallet();
+  const { isMismatch: isNetworkMismatch } = useNetworkMismatch();
   const { showToast } = useToast();
 
   // All hooks must be declared before any early return (rules-of-hooks)
@@ -1550,21 +1680,23 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
   // Pre-validate the form to decide whether to run simulation.
   // We compute a lightweight boolean here (without updating state) so the
   // hook's dependency array stays stable and doesn't fire extra simulations.
+  const subscriptionFormIsValid = isFormValid(
+    validateSubscriptionForm({ merchantAddress, tokenAddress, amount, interval }),
+  );
   const feeFormValid =
     !!publicKey &&
     !!merchantAddress.trim() &&
     !!tokenAddress.trim() &&
     !!amount.trim() &&
     !!interval.trim() &&
-    isFormValid(
-      validateSubscriptionForm({ merchantAddress, tokenAddress, amount, interval }),
-    );
+    subscriptionFormIsValid;
 
   const {
     status: feeStatus,
     minResourceFee,
     breakdown: feeBreakdown,
     error: feeError,
+    retry: retryFeeSimulation,
   } = useSimulateFee({
     subscriber: publicKey ?? '',
     merchant: merchantAddress,
@@ -1600,10 +1732,6 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
   // ── Cancel subscription state ──────────────────────────────────────────────
   const [cancelMerchant, setCancelMerchant]       = useState('');
   const [cancelToken, setCancelToken]             = useState('');
-  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
-  const [isCancelling, setIsCancelling]           = useState(false);
-  const [cancelSuccess, setCancelSuccess]         = useState<{ txHash: string; merchant: string } | null>(null);
-  const [cancelError, setCancelError]             = useState<TxErrorInfo | null>(null);
 
   const labelCls = 'block text-sm font-semibold text-gray-100 mb-2.5';
   const hintCls = 'text-xs text-gray-300 leading-relaxed';
@@ -1855,11 +1983,14 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
     setIsCancelling(true);
     setCancelError(null);
     try {
+      const merchantToCancel = successData ? successData.merchant : cancelMerchant.trim();
+      const tokenToCancel = successData ? successData.token : cancelToken.trim();
+
       const result = await buildAndSubmitCancel(
         {
           subscriber: publicKey,
-          merchant: cancelMerchant.trim(),
-          token: cancelToken.trim(),
+          merchant: merchantToCancel,
+          ...(tokenToCancel ? { token: tokenToCancel } : {}),
         },
         CONTRACT_ID,
         publicKey,
@@ -1869,49 +2000,15 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
 
       setCancelSuccess({
         txHash: result.txHash,
-        merchant: cancelMerchant.trim(),
-      });
-      setCancelMerchant('');
-      setCancelToken('');
-    } catch (err) {
-      setCancelError(classifyError(err));
-    } finally {
-      setIsCancelling(false);
-    }
-  }
-
-  /**
-   * handleConfirmCancel — execute the on-chain cancel() call.
-   *
-   * #765: Previously this was a setTimeout(resolve, 300) placeholder.
-   * Now calls buildAndSubmitCancel() from cancel_builder.ts which
-   * builds, signs (via Freighter), and submits the real cancel transaction.
-   */
-  async function handleConfirmCancel() {
-    setShowCancelConfirm(false);
-    if (!publicKey || !successData) return;
-
-    setIsCancelling(true);
-    setCancelError(null);
-    try {
-      const result = await buildAndSubmitCancel(
-        {
-          subscriber: publicKey,
-          merchant: successData.merchant,
-        },
-        CONTRACT_ID,
-        publicKey,
-        NETWORK_PASSPHRASE,
-        RPC_URL,
-      );
-
-      setCancelSuccess({
-        txHash: result.txHash,
-        merchant: successData.merchant,
+        merchant: merchantToCancel,
         subscriber: publicKey,
       });
-      // Clear the subscription success state since it has now been cancelled
-      setSuccessData(null);
+      if (successData) {
+        setSuccessData(null);
+      } else {
+        setCancelMerchant('');
+        setCancelToken('');
+      }
     } catch (err) {
       setCancelError(classifyError(err));
     } finally {
@@ -1921,14 +2018,21 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
 
   return (
     <ErrorBoundary name="SubscriptionForm">
-    <div className="w-full max-w-lg mx-auto bg-gray-900 rounded-2xl shadow-xl p-5 sm:p-8 text-white">
+    <div className="w-full min-w-0 max-w-lg mx-auto bg-gray-900 rounded-2xl shadow-xl p-4 sm:p-8 text-white">
       {showConfirm && (
         <ConfirmModal
+          subscriberAddress={publicKey ?? ''}
           merchantAddress={merchantAddress}
           tokenAddress={tokenAddress}
           amount={amount}
           interval={interval}
+          networkPassphrase={NETWORK_PASSPHRASE}
+          feeStatus={feeStatus}
+          minResourceFee={minResourceFee}
+          feeBreakdown={feeBreakdown}
+          feeError={feeError}
           allowanceResult={isCheckingAllowance ? null : allowanceResult}
+          onRetrySimulation={retryFeeSimulation}
           onConfirm={confirmAndSubmit}
           onCancel={() => setShowConfirm(false)}
         />
@@ -2040,13 +2144,24 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
       {/* Progress indicator — Phase 1: awaiting Freighter signature */}
       {isSubmitting && (
         <motion.div
-          key="progress"
+          key="submitting-progress"
           variants={prefersReducedMotion ? reducedMotionVariants : fadeInVariants}
           initial="hidden"
           animate="visible"
           exit="exit"
         >
-          <ProgressBar phase="submitting" />
+          <TransactionProgressIndicator
+            title="Submitting Subscription"
+            description="Please review and approve the transaction in your Freighter wallet."
+            steps={[
+              { id: "prepare", label: "Preparing transaction", status: "completed" },
+              { id: "sign", label: "Waiting for Freighter signature", status: "in-progress" },
+              { id: "broadcast", label: "Broadcasting to network", status: "pending" },
+              { id: "confirm", label: "Confirmed", status: "pending" },
+            ]}
+            currentStepIndex={1}
+            estimatedTimeRemaining={5}
+          />
         </motion.div>
       )}
 
@@ -2063,14 +2178,17 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
             title="Confirming transaction"
             description="Your transaction was submitted and is awaiting on-chain confirmation."
             steps={[
-              { id: "submitted", label: "Transaction submitted", status: "completed" },
+              { id: "prepare", label: "Preparing transaction", status: "completed" },
+              { id: "sign", label: "Waiting for Freighter signature", status: "completed" },
+              { id: "broadcast", label: "Broadcasting to network", status: "completed" },
               {
-                id: "confirmation",
-                label: "On-chain confirmation",
+                id: "confirm",
+                label: "Confirmed",
                 status: pollerState.status === "timeout" ? "pending" : "in-progress",
               },
             ]}
-            currentStepIndex={1}
+            currentStepIndex={3}
+            estimatedTimeRemaining={5}
             showExplorerLink={Boolean(pollerState.explorerUrl)}
             explorerUrl={pollerState.explorerUrl ?? undefined}
             status={pollerState.status === "timeout" ? "unknown" : "loading"}
@@ -2143,7 +2261,6 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
               placeholder="e.g. GXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"
               autoComplete="off"
               value={merchantAddress}
-              onChange={(e) => setMerchantAddress(e.target.value)}
               onChange={(e) => { setMerchantAddress(e.target.value); if (touchedFields.merchantAddress) handleFieldBlur('merchantAddress'); }}
               onBlur={() => handleFieldBlur('merchantAddress')}
               disabled={isSubmitting || isConfirming}
@@ -2187,7 +2304,6 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
             <TokenCombobox
               id="tokenAddress"
               value={tokenAddress}
-              onChange={setTokenAddress}
               onChange={(v) => { setTokenAddress(v); if (touchedFields.tokenAddress) handleFieldBlur('tokenAddress'); }}
               onBlur={() => handleFieldBlur('tokenAddress')}
               disabled={isSubmitting || isConfirming}
@@ -2234,7 +2350,11 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
               placeholder="100"
               autoComplete="off"
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                if (touchedFields.amount) handleFieldBlur('amount');
+              }}
+              onBlur={() => handleFieldBlur('amount')}
               disabled={isSubmitting || isConfirming}
               required
               aria-required="true"
@@ -2288,7 +2408,11 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
               step="1"
               autoComplete="off"
               value={interval}
-              onChange={(e) => setInterval(e.target.value)}
+              onChange={(e) => {
+                setInterval(e.target.value);
+                if (touchedFields.interval) handleFieldBlur('interval');
+              }}
+              onBlur={() => handleFieldBlur('interval')}
               disabled={isSubmitting || isConfirming}
               required
               aria-required="true"
@@ -2324,6 +2448,11 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
 
           {/* Submit */}
           <div>
+            {isNetworkMismatch && (
+              <div className="mb-3">
+                <NetworkMismatchBanner />
+              </div>
+            )}
             {!publicKey && (
               <p
                 id="hint-wallet"
@@ -2333,10 +2462,25 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
                 Connect your Freighter wallet to enable submission.
               </p>
             )}
+            {publicKey && isNetworkMismatch && (
+              <p
+                id="hint-network-mismatch"
+                className="mb-3 text-xs text-amber-400 font-medium"
+                role="status"
+              >
+                Switch Freighter network to match the application before submitting.
+              </p>
+            )}
             <button
               type="submit"
-              disabled={isSubmitting || isConfirming || !publicKey}
-              aria-describedby={!publicKey ? "hint-wallet" : undefined}
+              disabled={
+                isSubmitting ||
+                isConfirming ||
+                !publicKey ||
+                isNetworkMismatch ||
+                !subscriptionFormIsValid
+              }
+              aria-describedby={!publicKey ? "hint-wallet" : isNetworkMismatch ? "hint-network-mismatch" : undefined}
               aria-busy={isSubmitting || isConfirming}
               className="w-full flex items-center justify-center gap-2 rounded-lg bg-blue-600
                          hover:bg-blue-500 active:bg-blue-700 disabled:opacity-50
@@ -2400,8 +2544,8 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
             </div>
             <div className="bg-gray-800/50 rounded-lg p-3 border border-gray-700/50">
               <p className="text-gray-400 text-xs mb-1 font-medium">Transaction hash</p>
-              <div className="flex items-start gap-2">
-                <p className="flex-1 text-gray-200 break-all font-mono text-xs leading-relaxed">
+              <div className="flex min-w-0 items-center gap-2">
+                <p className="min-w-0 flex-1 truncate text-gray-200 font-mono text-xs leading-relaxed" title={cancelSuccess.txHash}>
                   {cancelSuccess.txHash}
                 </p>
                 <CopyButton text={cancelSuccess.txHash} label="Copy" />

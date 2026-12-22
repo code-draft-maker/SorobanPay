@@ -1,374 +1,327 @@
-use soroban_sdk::{contracttype, Address, Env};
+use soroban_sdk::{contracttype, Address, BytesN, Env, Vec};
 
 // ==================== Version Metadata ====================
-/// Contract semantic version: MAJOR.MINOR.PATCH
-/// Increment MAJOR for breaking changes, MINOR for new backwards-compatible features, PATCH for bug fixes
+
+/// Semantic version reported by the deployed contract.
 pub const CONTRACT_VERSION: &str = "1.0.0";
-
-/// Contract version as numeric components for off-chain compatibility checks
-pub const VERSION_MAJOR: u32 = 1;
-pub const VERSION_MINOR: u32 = 0;
-pub const VERSION_PATCH: u32 = 0;
-
-/// Human-readable contract identifier for integration verification
+/// Stable contract name used in deployment metadata.
 pub const CONTRACT_NAME: &str = "SorobanPay-SubscriptionProtocol";
 
-// ==================== Storage Version ====================
+/// Current on-chain schema version.  Increment when `SubscriptionData` changes.
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
-/// Monotonically increasing integer that identifies the on-chain storage schema.
+// ==================== Key helpers ====================
+
+/// Derive the compact 32-byte storage key for a subscription.
 ///
-/// Rules:
-/// - Bump by 1 on every breaking change to `SubscriptionData` or `DataKey`.
-/// - Never reuse a value; old values are permanently recorded in migration logic.
-/// - Version 1 corresponds to the initial `SubscriptionData` layout (token, amount,
-///   interval, next_payment, is_paused).
-pub const STORAGE_VERSION: u32 = 1;
-
-/// Singleton key that stores the current schema version in instance storage.
-/// Using instance storage guarantees that the version entry lives as long as
-/// the contract instance itself and is never accidentally evicted by TTL.
-#[contracttype]
-pub enum MetaKey {
-    /// Current on-chain storage schema version (u32).
-    StorageVersion,
-}
-
-// ==================== Migration ====================
-
-/// Outcome returned by [`ensure_storage_version`].
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum MigrationOutcome {
-    /// Storage was already at the expected version — nothing was written.
-    AlreadyCurrent,
-    /// Storage was absent or at an older version — schema was initialised/migrated.
-    Migrated { from: u32 },
-}
-
-/// Ensure that on-chain instance storage is at `STORAGE_VERSION`.
+/// Uses SHA-256 over the concatenation of the subscriber and merchant address
+/// bytes, producing a fixed-size `BytesN<32>` that replaces the old
+/// `(Address, Address)` tuple key.
 ///
-/// # Behaviour
-/// 1. Reads the current version from instance storage (`MetaKey::StorageVersion`).
-///    - If absent, treats it as version `0` (pre-versioning, first deploy).
-/// 2. If `current == STORAGE_VERSION` — returns `Ok(MigrationOutcome::AlreadyCurrent)`.
-/// 3. If `current < STORAGE_VERSION` — runs migration steps for every version from
-///    `current + 1` to `STORAGE_VERSION` (inclusive), then writes the new version.
-/// 4. If `current > STORAGE_VERSION` — the binary is older than the stored schema;
-///    returns `Err(StorageVersionError::DowngradeRejected)`.
+/// # Key size comparison
+/// - Old: ~70 bytes  (two 32-byte Addresses + enum discriminant)
+/// - New: 32 bytes   (SHA-256 digest)
 ///
-/// # When to call
-/// Call this function at the top of any entry point that reads or writes persistent
-/// subscription records to ensure the schema is compatible before touching data.
-/// Because instance storage has no TTL management requirement here (the contract
-/// instance persists as long as the account exists), no `extend_ttl` is needed.
-///
-/// # Idempotency
-/// Calling this function multiple times in the same transaction is safe: the first
-/// call performs the migration and writes the new version; subsequent calls find
-/// the version already current and return `AlreadyCurrent` immediately.
-pub fn ensure_storage_version(env: &Env) -> Result<MigrationOutcome, StorageVersionError> {
-    let current: u32 = env
-        .storage()
-        .instance()
-        .get(&MetaKey::StorageVersion)
-        .unwrap_or(0u32);
-
-    if current == STORAGE_VERSION {
-        return Ok(MigrationOutcome::AlreadyCurrent);
-    }
-
-    if current > STORAGE_VERSION {
-        return Err(StorageVersionError::DowngradeRejected { found: current });
-    }
-
-    // Execute incremental migration steps from (current + 1) to STORAGE_VERSION.
-    // Each arm must handle exactly one version transition and is intentionally
-    // exhaustive so that a future version bump forces the author to add a case.
-    let from_version = current;
-    let mut v = current;
-    while v < STORAGE_VERSION {
-        v += 1;
-        match v {
-            1 => {
-                // Version 0 → 1: initial schema introduction.
-                // The SubscriptionData struct (token, amount, interval, next_payment,
-                // is_paused) has been the only layout since genesis, so no field
-                // transformations are needed. This step simply records the baseline.
-            }
-            // Future versions: add migration arms here, e.g.:
-            //   2 => { /* rename / add / remove fields */ }
-            _ => {
-                // Unreachable for valid STORAGE_VERSION values; kept as a safety net.
-                return Err(StorageVersionError::UnknownVersion { version: v });
-            }
-        }
-    }
-
-    // Persist the new version.
-    env.storage()
-        .instance()
-        .set(&MetaKey::StorageVersion, &STORAGE_VERSION);
-
-    Ok(MigrationOutcome::Migrated { from: from_version })
-}
-
-/// Errors produced by the storage migration subsystem.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum StorageVersionError {
-    /// The on-chain version is *newer* than this binary knows about.
-    /// Calling code must abort rather than corrupt data with an older schema.
-    DowngradeRejected { found: u32 },
-    /// The migration loop encountered a version number it has no handler for.
-    /// This should be unreachable in correct builds.
-    UnknownVersion { version: u32 },
+/// The ~38-byte reduction (~54 %) translates directly to lower ledger write
+/// fees on every `subscribe` and `execute_payment` call.
+pub fn subscription_key(env: &Env, subscriber: &Address, merchant: &Address) -> BytesN<32> {
+    let mut preimage = soroban_sdk::Bytes::new(env);
+    preimage.append(&subscriber.to_xdr(env));
+    preimage.append(&merchant.to_xdr(env));
+    env.crypto().sha256(&preimage)
 }
 
 // ==================== Storage & Data Structures ====================
 
-/// Composite storage key uniquely identifying a subscription.
-/// One entry per (subscriber, merchant) pair.
+/// Storage keys used by the contract.
 #[contracttype]
+#[derive(Clone)]
 pub enum DataKey {
     Subscription(Address, Address),
+    TransferProposal(Address, Address),  // (subscriber, from_merchant)
 }
 
+    /// Merchant subscription index: maps merchant → Vec<BytesN<32>> of
+    /// all hashed subscription keys the merchant is party to.
+    /// Enables enumeration ("all subscriptions for merchant X") on-chain.
+    MerchantIndex(Address),
+
+    /// On-chain schema version; updated by `migrate(admin)`.
+    SchemaVersion,
+
+    /// Designated admin address authorised to call `migrate`.
+    Admin,
+
+    /// Pending administrator nominated in a two-step ownership transfer flow (#1602).
+    PendingAdmin,
+
+    /// Optional maximum subscription amount for this deployment.
+    MaxAmount,
+
+    /// Stored admin configuration.
+    AdminConfig,
+
+    /// Stored protocol fee configuration.
+    ProtocolFeeConfig,
+
+    /// Active subscriber count per merchant.
+    MerchantSubscriberCount(Address),
+
+    /// Pending transfer proposal keyed by sha256(subscriber ++ old_merchant).
+    TransferProposal(BytesN<32>),
+}
+
+/// Global admin configuration.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminConfig {
+    pub admin: Address,
+    pub max_amount: i128,
+}
+
+/// Global protocol fee configuration.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolFeeConfig {
+    pub fee_bps: u32,
+    pub fee_collector: Address,
+}
+
+/// Pending proposal to transfer a subscription to a new merchant.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TransferProposal {
+    pub new_merchant: Address,
+    pub expires_at:   u64,
+}
+
+/// Persistent progress marker for bounded schema migrations.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MigrationProgress {
+    /// Current execution state.
+    pub status: MigrationStatus,
+    /// Total number of records successfully validated and migrated.
+    pub processed_records: u32,
+    /// Total target records registered for this migration cycle.
+    pub total_records: u32,
+    /// Cursor index representing the next record to process in the input batch.
+    pub batch_cursor: u32,
+    /// Index in the current batch where an error occurred, if paused.
+    pub failed_record_index: Option<u32>,
+    /// Stable error code that caused the migration to pause.
+    pub last_error_code: Option<u32>,
+}
+
+/// Maximum number of records that can be migrated in a single bounded invocation.
+pub const MAX_MIGRATION_STEP: u32 = 50;
+
 /// Persistent on-chain record for a subscription.
+///
+/// ## Schema versioning
+///
+/// The `ver` field starts at 1 for all new entries written by this version of the
+/// contract. Future migrations can inspect `ver` to decide whether to transform an
+/// entry before using it.
+///
+/// ## Backward compatibility
+///
+/// `grace_period`, `paused_until`, and `overdue_since` are `Option` fields so that
+/// old entries written without these fields (ver 0 / missing) deserialise correctly
+/// as `None`. Use the provided getter methods instead of direct field access to
+/// ensure default values are applied consistently.
 #[contracttype]
 #[derive(Clone, Debug)]
 pub struct SubscriptionData {
-    pub token:        Address,   // SEP-41 token contract address
-    pub amount:       i128,      // payment amount per interval (strictly positive)
-    pub interval:     u64,       // seconds between payments [86400, 31536000]
-    pub next_payment: u64,       // Unix timestamp of next valid payment window
-    pub is_paused:    bool,      // true if subscription payments are suspended
+    /// SEP-41 token contract address
+    pub token: Address,
+    /// Payment amount per interval (strictly positive, <= MAX_AMOUNT)
+    pub amount: i128,
+    /// Seconds between payments  [86_400, 31_536_000]
+    pub interval: u64,
+    /// Unix timestamp of the next valid payment window
+    pub next_payment: u64,
+    /// True when subscription payments are suspended
+    pub is_paused: bool,
+    /// Grace-period duration in seconds, if configured for this subscription.
+    pub grace_period: Option<u64>,
+    /// Timestamp until which payments are paused.
+    pub paused_until: Option<u64>,
+    /// Timestamp when the subscription first became overdue.
+    pub overdue_since: Option<u64>,
+    /// Monotonically increasing sequence number for successful payments.
+    pub payment_nonce: u32,
+}
+
+/// Status code describing eligibility of an item in a batch payment preview.
+#[contracttype]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum BatchItemEligibility {
+    Eligible = 0,
+    NoActiveSubscription = 1,
+    PaymentNotDue = 2,
+    SubscriptionPaused = 3,
+    InsufficientAllowance = 4,
+    InsufficientBalance = 5,
+    DuplicateInBatch = 6,
+}
+
+/// Outcome mapping for a single item in a batch payment preview.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchPreviewItem {
+    pub subscriber: Address,
+    pub eligible: bool,
+    pub reason: BatchItemEligibility,
+    pub amount: i128,
+}
+
+/// Subscription layout stored before schema version 2.
+#[contracttype]
+#[derive(Clone, Debug)]
+pub struct LegacySubscriptionData {
+    /// SEP-41 token contract address used by the subscription.
+    pub token: Address,
+    /// Payment amount per interval in token base units.
+    pub amount: i128,
+    /// Seconds between payments.
+    pub interval: u64,
+    /// Unix timestamp at which the next payment becomes due.
+    pub next_payment: u64,
+    /// Whether payment collection is suspended.
+    pub is_paused: bool,
+}
+
+impl SubscriptionData {
+    /// Return the configured grace period in seconds, or zero when absent.
+    pub fn grace_period_secs(&self) -> u64 {
+        self.grace_period.unwrap_or(0)
+    }
+
+    /// Return the scheduled pause end timestamp, or zero when no end is set.
+    pub fn paused_until_ts(&self) -> u64 {
+        self.paused_until.unwrap_or(0)
+    }
+
+    /// Return the timestamp when the subscription became overdue, or zero if current.
+    pub fn overdue_since_ts(&self) -> u64 {
+        self.overdue_since.unwrap_or(0)
+    }
+
+    /// Return whether the subscription is paused at `now`.
+    ///
+    /// An explicit pause flag always pauses the subscription. A scheduled pause
+    /// also applies while `now` is earlier than its end timestamp.
+    pub fn is_paused(&self, now: u64) -> bool {
+        self.is_paused || self.paused_until.map(|until| until > now).unwrap_or(false)
+    }
 }
 
 /// Safe upper bound for a single subscription payment amount (1 × 10¹⁸ stroops).
-///
-/// Stellar Asset Contract (SAC) balances are represented as i64 internally, so
-/// the theoretical maximum is i64::MAX ≈ 9.2 × 10¹⁸.  We cap at 1 × 10¹⁸ to:
-///   - stay comfortably below i64::MAX and avoid edge-case overflow in downstream
-///     arithmetic (e.g. fee calculations, multi-hop aggregations);
-///   - prevent accidental fat-finger amounts that would drain a subscriber in a
-///     single interval;
-///   - keep the value human-readable (10¹² XLM at 10⁶ stroops/XLM — far beyond
-///     any realistic subscription use-case).
-pub const MAX_AMOUNT: i128 = 1_000_000_000_000_000_000; // 1e18 stroops
+pub const MAX_AMOUNT: i128 = 1_000_000_000_000_000_000; // 1e18
 
-/// ~30 days at 5-second ledger close time (518_400 ledgers)
+/// Minimum storage TTL, approximately 30 days at a five-second ledger close time.
 pub const MIN_TTL_LEDGERS: u32 = 30 * 24 * 60 * 60 / 5;
 
-/// Maximum TTL ceiling (~365 days at 5 s/ledger = 6 307 200 ledgers).
-///
-/// Used as the `extend_to` argument to `extend_ttl`: when an extension is
-/// needed, the entry's TTL is bumped up to this value. Guarantees that an
-/// active subscription survives a full annual billing cycle without expiring.
-/// Stale subscriptions that go a full year without a successful payment will
-/// expire and be garbage-collected by the Soroban host automatically.
+/// Maximum storage TTL, approximately 365 days at a five-second ledger close time.
 pub const MAX_TTL_LEDGERS: u32 = 365 * 24 * 60 * 60 / 5;
 
-// ==================== Storage Version Migration Tests ====================
+/// Upper bound on the protocol fee basis points (500 bps = 5.00%).
+pub const MAX_FEE_BPS: u32 = 500;
 
-#[cfg(test)]
-mod storage_version_tests {
-    use super::*;
-    use soroban_sdk::Env;
+/// Global administrator configuration.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminConfig {
+    /// Privileged address permitted to invoke administration and migration entry points.
+    pub admin: Address,
+    /// Per-contract ceiling on `SubscriptionData.amount` in token base units.
+    pub max_amount: i128,
+}
 
-    // ── helpers ──────────────────────────────────────────────────────────────
+/// Protocol fee configuration.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolFeeConfig {
+    /// Protocol fee basis points (0 to MAX_FEE_BPS).
+    pub fee_bps: u32,
+    /// Destination address for collected protocol fees.
+    pub fee_collector: Address,
+}
 
-    /// Read the raw version stored in instance storage (None if absent).
-    fn read_stored_version(env: &Env) -> Option<u32> {
-        env.storage().instance().get(&MetaKey::StorageVersion)
-    }
+// ─── AdminConfig helpers ──────────────────────────────────────────────────────
 
-    // ── Success paths ─────────────────────────────────────────────────────────
+/// Load the admin config from instance storage; returns None if uninitialized.
+pub fn get_admin_config(env: &Env) -> Option<AdminConfig> {
+    env.storage().instance().get(&DataKey::AdminConfig)
+}
 
-    /// A brand-new deployment has no version in storage (None / 0).
-    /// `ensure_storage_version` must migrate from 0 → STORAGE_VERSION and return Migrated.
-    #[test]
-    fn test_fresh_deploy_migrates_from_zero() {
-        let env = Env::default();
-        assert_eq!(read_stored_version(&env), None, "no version on fresh env");
+/// Persist the admin config to instance storage.
+pub fn set_admin_config(env: &Env, config: AdminConfig) {
+    env.storage().instance().set(&DataKey::AdminConfig, &config);
+}
 
-        let outcome = ensure_storage_version(&env).expect("migration must succeed");
-        assert_eq!(
-            outcome,
-            MigrationOutcome::Migrated { from: 0 },
-            "fresh deploy should report Migrated {{ from: 0 }}"
+// ─── ProtocolFeeConfig helpers ────────────────────────────────────────────────
+
+/// Load protocol fee configuration from instance storage, if set.
+pub fn get_protocol_fee_config(env: &Env) -> Option<ProtocolFeeConfig> {
+    env.storage().instance().get(&DataKey::ProtocolFeeConfig)
+}
+
+/// Persist protocol fee configuration to instance storage.
+pub fn set_protocol_fee_config(env: &Env, config: ProtocolFeeConfig) {
+    env.storage().instance().set(&DataKey::ProtocolFeeConfig, &config);
+}
+
+// ─── MerchantSubscriberCount helpers ─────────────────────────────────────────
+
+/// Return the current active-subscriber count for a merchant (0 if never set).
+pub fn get_subscriber_count(env: &Env, merchant: &Address) -> u32 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::MerchantSubscriberCount(merchant.clone()))
+        .unwrap_or(0u32)
+}
+
+/// Persist the active-subscriber count for a merchant and extend its TTL.
+pub fn set_subscriber_count(env: &Env, merchant: &Address, count: u32) {
+    env.storage()
+        .persistent()
+        .set(&DataKey::MerchantSubscriberCount(merchant.clone()), &count);
+    env.storage()
+        .persistent()
+        .extend_ttl(
+            &DataKey::MerchantSubscriberCount(merchant.clone()),
+            MIN_TTL_LEDGERS,
+            MAX_TTL_LEDGERS,
         );
-        assert_eq!(
-            read_stored_version(&env),
-            Some(STORAGE_VERSION),
-            "version must be written after migration"
-        );
-    }
+}
 
-    /// Calling `ensure_storage_version` a second time on an already-current schema
-    /// must return `AlreadyCurrent` and must NOT modify the stored value.
-    #[test]
-    fn test_already_current_is_idempotent() {
-        let env = Env::default();
+// ─── Migration progress helpers (#1613) ──────────────────────────────────────
 
-        // First call migrates.
-        ensure_storage_version(&env).unwrap();
+/// Load current migration progress marker from instance storage.
+/// Returns an `Idle` state if no migration progress has been recorded.
+pub fn get_migration_progress(env: &Env) -> MigrationProgress {
+    env.storage()
+        .instance()
+        .get(&DataKey::MigrationProgress)
+        .unwrap_or(MigrationProgress {
+            status: MigrationStatus::Idle,
+            processed_records: 0,
+            total_records: 0,
+            batch_cursor: 0,
+            failed_record_index: None,
+            last_error_code: None,
+        })
+}
 
-        // Second call must be a no-op.
-        let outcome = ensure_storage_version(&env).expect("second call must succeed");
-        assert_eq!(
-            outcome,
-            MigrationOutcome::AlreadyCurrent,
-            "second call must return AlreadyCurrent"
-        );
-        assert_eq!(read_stored_version(&env), Some(STORAGE_VERSION));
-    }
+/// Persist migration progress marker to instance storage.
+pub fn set_migration_progress(env: &Env, progress: &MigrationProgress) {
+    env.storage().instance().set(&DataKey::MigrationProgress, progress);
+}
 
-    /// Calling `ensure_storage_version` many times consecutively is safe and always
-    /// returns `AlreadyCurrent` after the first successful migration.
-    #[test]
-    fn test_idempotent_repeated_calls() {
-        let env = Env::default();
-
-        // Migrate once.
-        ensure_storage_version(&env).unwrap();
-
-        // 10 subsequent calls must all return AlreadyCurrent.
-        for i in 0..10 {
-            let outcome = ensure_storage_version(&env).expect("repeated call must succeed");
-            assert_eq!(
-                outcome,
-                MigrationOutcome::AlreadyCurrent,
-                "call {} must return AlreadyCurrent",
-                i
-            );
-        }
-        assert_eq!(read_stored_version(&env), Some(STORAGE_VERSION));
-    }
-
-    /// If a test manually sets the version to the current value, `ensure_storage_version`
-    /// must still return `AlreadyCurrent` without re-running any migration step.
-    #[test]
-    fn test_explicit_current_version_returns_already_current() {
-        let env = Env::default();
-        env.storage()
-            .instance()
-            .set(&MetaKey::StorageVersion, &STORAGE_VERSION);
-
-        let outcome = ensure_storage_version(&env).unwrap();
-        assert_eq!(outcome, MigrationOutcome::AlreadyCurrent);
-    }
-
-    // ── Boundary: version == 0 is treated as "unversioned" ───────────────────
-
-    /// Explicitly writing version 0 simulates a legacy deployment that predates
-    /// the versioning system.  Migration must succeed and produce Migrated { from: 0 }.
-    #[test]
-    fn test_version_zero_treated_as_unversioned() {
-        let env = Env::default();
-        env.storage()
-            .instance()
-            .set(&MetaKey::StorageVersion, &0u32);
-
-        let outcome = ensure_storage_version(&env).unwrap();
-        assert_eq!(outcome, MigrationOutcome::Migrated { from: 0 });
-        assert_eq!(read_stored_version(&env), Some(STORAGE_VERSION));
-    }
-
-    // ── Downgrade rejection ───────────────────────────────────────────────────
-
-    /// A stored version *newer* than the binary's `STORAGE_VERSION` must be rejected
-    /// with `DowngradeRejected`.  This prevents an older binary from corrupting data
-    /// written by a newer one.
-    #[test]
-    fn test_downgrade_rejected_when_stored_version_is_newer() {
-        let env = Env::default();
-        let future_version = STORAGE_VERSION + 1;
-        env.storage()
-            .instance()
-            .set(&MetaKey::StorageVersion, &future_version);
-
-        let err = ensure_storage_version(&env)
-            .expect_err("downgrade must be rejected");
-        assert_eq!(
-            err,
-            StorageVersionError::DowngradeRejected { found: future_version },
-            "error must report the found version"
-        );
-        // The stored version must not be overwritten.
-        assert_eq!(read_stored_version(&env), Some(future_version));
-    }
-
-    /// Any stored version strictly greater than STORAGE_VERSION must be rejected,
-    /// regardless of how far ahead it is.
-    #[test]
-    fn test_downgrade_rejected_for_any_future_version() {
-        for delta in [1u32, 5, 100, u32::MAX - STORAGE_VERSION] {
-            let env = Env::default();
-            let future = STORAGE_VERSION + delta;
-            env.storage()
-                .instance()
-                .set(&MetaKey::StorageVersion, &future);
-
-            let err = ensure_storage_version(&env)
-                .expect_err("any future version must be rejected");
-            assert!(
-                matches!(err, StorageVersionError::DowngradeRejected { found } if found == future),
-                "delta={delta}: expected DowngradeRejected {{ found: {future} }}, got {err:?}"
-            );
-        }
-    }
-
-    // ── MigrationOutcome equality / Debug ────────────────────────────────────
-
-    /// Verify that `MigrationOutcome` variants implement `PartialEq` correctly.
-    #[test]
-    fn test_migration_outcome_eq() {
-        assert_eq!(MigrationOutcome::AlreadyCurrent, MigrationOutcome::AlreadyCurrent);
-        assert_eq!(
-            MigrationOutcome::Migrated { from: 0 },
-            MigrationOutcome::Migrated { from: 0 }
-        );
-        assert_ne!(
-            MigrationOutcome::AlreadyCurrent,
-            MigrationOutcome::Migrated { from: 0 }
-        );
-        assert_ne!(
-            MigrationOutcome::Migrated { from: 0 },
-            MigrationOutcome::Migrated { from: 1 }
-        );
-    }
-
-    /// Verify that `StorageVersionError` variants implement `PartialEq` correctly.
-    #[test]
-    fn test_storage_version_error_eq() {
-        assert_eq!(
-            StorageVersionError::DowngradeRejected { found: 5 },
-            StorageVersionError::DowngradeRejected { found: 5 }
-        );
-        assert_ne!(
-            StorageVersionError::DowngradeRejected { found: 5 },
-            StorageVersionError::DowngradeRejected { found: 6 }
-        );
-        assert_eq!(
-            StorageVersionError::UnknownVersion { version: 99 },
-            StorageVersionError::UnknownVersion { version: 99 }
-        );
-    }
-
-    // ── Adversarial: u32::MAX stored version ─────────────────────────────────
-
-    /// `u32::MAX` stored version (adversarial input) must be rejected cleanly
-    /// without panicking or overflowing.
-    #[test]
-    fn test_u32_max_stored_version_rejected() {
-        let env = Env::default();
-        env.storage()
-            .instance()
-            .set(&MetaKey::StorageVersion, &u32::MAX);
-
-        let err = ensure_storage_version(&env)
-            .expect_err("u32::MAX version must be rejected");
-        assert!(
-            matches!(err, StorageVersionError::DowngradeRejected { found: u32::MAX }),
-            "expected DowngradeRejected with u32::MAX"
-        );
-    }
+/// Clear migration progress marker from instance storage.
+pub fn clear_migration_progress(env: &Env) {
+    env.storage().instance().remove(&DataKey::MigrationProgress);
 }
