@@ -13,19 +13,8 @@
  * Issue: #16
  */
 
-import { useEffect, useState } from 'react';
-import { SorobanRpc } from '@stellar/stellar-sdk';
-import {
-  CONTRACT_ID,
-  NETWORK_NAME,
-  NETWORK_PASSPHRASE,
-  RPC_URL,
-} from '@/constants/network';
-import {
-  checkContractSchemaCompatibility,
-  SUPPORTED_CONTRACT_SCHEMA_VERSION,
-  type ContractSchemaStatus,
-} from '@/lib/contract_compatibility';
+import { CONTRACT_ID, NETWORK_NAME } from '@/constants/network';
+import { CopyButton } from './CopyButton';
 
 /** Returns the Stellar Expert explorer URL for a contract address. */
 function explorerUrl(contractId: string, network: string): string {
@@ -121,6 +110,7 @@ export default function ContractFooter({
           >
             {shortAddress(CONTRACT_ID)}
           </span>
+          <CopyButton text={CONTRACT_ID} label="Copy contract address" />
         </div>
 
         {/* Explorer link */}

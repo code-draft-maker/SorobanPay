@@ -25,9 +25,13 @@
 
 import { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import SubscriptionForm from '@/components/SubscriptionForm';
 import OnboardingGuide from '@/components/OnboardingGuide';
-import ShortcutsHelpModal from '@/components/ShortcutsHelpModal';
+
+const ShortcutsHelpModal = dynamic(() => import('@/components/ShortcutsHelpModal'), {
+  ssr: false,
+});
 import { SkeletonWallet, SkeletonForm } from '@/components/Skeleton';
 import { useWallet } from '@/hooks/useWallet';
 import { useKeyboardShortcuts, SECTION_IDS } from '@/hooks/useKeyboardShortcuts';
@@ -37,6 +41,7 @@ import { NETWORK_NAME } from '@/constants/network';
 import { useAddressBook } from '@/hooks/useAddressBook';
 import { useClipboard } from '@/hooks/useClipboard';
 import { AddressBookModal } from '@/components/AddressBookModal';
+import { PaymentHistory } from '@/components/PaymentHistory';
 
 // ─── Live-region for screen-reader announcements ──────────────────────────────
 
@@ -648,11 +653,7 @@ export default function Home() {
                 </Link>
               )}
             </div>
-            {!publicKey && (
-              <p className="text-gray-500 text-xs">
-                Connect your wallet to view payment history.
-              </p>
-            )}
+            <PaymentHistory />
           </div>
         </div>
       </div>
