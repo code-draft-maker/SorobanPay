@@ -128,6 +128,8 @@ function SubscribePageInner() {
         )}
       </div>
 
+      <ContractFooter publicKey={publicKey} />
+
       {/* Subscription form with pre-populated values */}
       {publicKey ? (
         <SubscriptionForm initialValues={initialValues} />
@@ -141,8 +143,6 @@ function SubscribePageInner() {
         </div>
       )}
 
-      {/* Contract footer — links to deployed contract explorer */}
-      <ContractFooter />
     </main>
   );
 }

@@ -28,6 +28,7 @@ import { assertValidGAddress, assertValidCAddress } from './validation';
 import { normalizeRpcError } from './rpc_error_normalizer';
 import { checkAllowance, type AllowanceResult } from './allowance_checker';
 import { withBackoff, isRpcRetryable as isRetryable, getErrorMessage } from './backoff';
+import { requireCompatibleContractSchema } from './contract_compatibility';
 
 // Re-export NormalizedRpcError so callers can import from one place.
 export type { NormalizedRpcError, RpcErrorCategory } from './rpc_error_normalizer';
@@ -256,6 +257,12 @@ export async function buildSignAndSubmitSubscribe(
     },
   );
   throwIfAborted();
+  await requireCompatibleContractSchema(
+    server,
+    account,
+    contractId,
+    networkPassphrase,
+  );
 
   // 2. Build transaction (local operation, no retry needed)
   const contract = new Contract(contractId);
@@ -455,6 +462,12 @@ export async function buildSignAndSubmitCancel(
 
   // 2. Fetch account
   const account = await server.getAccount(publicKey);
+  await requireCompatibleContractSchema(
+    server,
+    account,
+    contractId,
+    networkPassphrase,
+  );
 
   // 3. Build transaction
   //    The `subscribe` entry point now takes 6 positional arguments:
@@ -590,6 +603,12 @@ export async function buildAndSubmitExecutePayment(
         );
       },
     },
+  );
+  await requireCompatibleContractSchema(
+    server,
+    account,
+    contractId,
+    networkPassphrase,
   );
 
   // Issue #35: type-safe wrapper instead of a hand-rolled contract.call() —
@@ -850,6 +869,12 @@ async function submitAtomicBatchPayment(
         },
       },
     );
+    await requireCompatibleContractSchema(
+      server,
+      account,
+      contractId,
+      networkPassphrase,
+    );
 
     const contract = new Contract(contractId);
 
@@ -1053,6 +1078,12 @@ export async function buildAndSubmitUpdateSubscription(
 
   const server = new SorobanRpc.Server(rpcUrl, { allowHttp: false });
   const account = await server.getAccount(publicKey);
+  await requireCompatibleContractSchema(
+    server,
+    account,
+    contractId,
+    networkPassphrase,
+  );
   const contract = new Contract(contractId);
 
   const tx = new TransactionBuilder(account, {
@@ -1155,6 +1186,12 @@ export async function buildAndSubmitUpdateSubscription(
 
   const server = new SorobanRpc.Server(rpcUrl, { allowHttp: false });
   const account = await server.getAccount(publicKey);
+  await requireCompatibleContractSchema(
+    server,
+    account,
+    contractId,
+    networkPassphrase,
+  );
   const contract = new Contract(contractId);
 
   const tx = new TransactionBuilder(account, {
@@ -1253,6 +1290,12 @@ export async function buildAndSubmitTransferSubscription(
 
   const server = new SorobanRpc.Server(rpcUrl, { allowHttp: false });
   const account = await server.getAccount(publicKey);
+  await requireCompatibleContractSchema(
+    server,
+    account,
+    contractId,
+    networkPassphrase,
+  );
   const contract = new Contract(contractId);
 
   const tx = new TransactionBuilder(account, {

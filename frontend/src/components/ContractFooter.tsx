@@ -13,7 +13,19 @@
  * Issue: #16
  */
 
-import { CONTRACT_ID, NETWORK_NAME } from '@/constants/network';
+import { useEffect, useState } from 'react';
+import { SorobanRpc } from '@stellar/stellar-sdk';
+import {
+  CONTRACT_ID,
+  NETWORK_NAME,
+  NETWORK_PASSPHRASE,
+  RPC_URL,
+} from '@/constants/network';
+import {
+  checkContractSchemaCompatibility,
+  SUPPORTED_CONTRACT_SCHEMA_VERSION,
+  type ContractSchemaStatus,
+} from '@/lib/contract_compatibility';
 
 /** Returns the Stellar Expert explorer URL for a contract address. */
 function explorerUrl(contractId: string, network: string): string {
@@ -27,7 +39,47 @@ function shortAddress(addr: string): string {
   return `${addr.slice(0, 8)}…${addr.slice(-6)}`;
 }
 
-export default function ContractFooter() {
+export default function ContractFooter({
+  publicKey,
+}: {
+  publicKey?: string | null;
+}) {
+  const [schemaStatus, setSchemaStatus] =
+    useState<ContractSchemaStatus | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setSchemaStatus(null);
+
+    if (!CONTRACT_ID || !publicKey) {
+      return () => {
+        active = false;
+      };
+    }
+    const connectedPublicKey = publicKey;
+
+    async function checkSchema() {
+      try {
+        const server = new SorobanRpc.Server(RPC_URL, { allowHttp: false });
+        const account = await server.getAccount(connectedPublicKey);
+        const status = await checkContractSchemaCompatibility(
+          server,
+          account,
+          CONTRACT_ID,
+          NETWORK_PASSPHRASE,
+        );
+        if (active) setSchemaStatus(status);
+      } catch {
+        if (active) setSchemaStatus({ status: 'unverified' });
+      }
+    }
+
+    void checkSchema();
+    return () => {
+      active = false;
+    };
+  }, [publicKey]);
+
   // Nothing to render when the contract is not yet configured.
   if (!CONTRACT_ID) return null;
 
@@ -104,6 +156,32 @@ export default function ContractFooter() {
           View on Stellar Expert ({NETWORK_NAME})
         </a>
       </div>
+      <p
+        role={
+          schemaStatus?.status === 'incompatible' ||
+          schemaStatus?.status === 'unverified'
+            ? 'alert'
+            : 'status'
+        }
+        className={`mt-2 px-1 text-xs ${
+          schemaStatus?.status === 'compatible'
+            ? 'text-green-300'
+            : schemaStatus?.status === 'incompatible' ||
+                schemaStatus?.status === 'unverified'
+              ? 'text-yellow-200'
+              : 'text-gray-500'
+        }`}
+      >
+        {!publicKey
+          ? `Connect your wallet to check supported contract schema (${SUPPORTED_CONTRACT_SCHEMA_VERSION}).`
+          : schemaStatus?.status === 'compatible'
+            ? `Schema compatible: on-chain schema ${schemaStatus.schemaVersion} is supported.`
+            : schemaStatus?.status === 'incompatible'
+              ? `Incompatible schema ${schemaStatus.schemaVersion}. Update NEXT_PUBLIC_CONTRACT_ID to a compatible deployment or deploy a compatible contract before writing.`
+              : schemaStatus?.status === 'unverified'
+                ? 'Contract compatibility could not be established. Check the contract ID, network, and RPC configuration, then retry. Writes are blocked until verified.'
+                : 'Checking configured contract schema compatibility…'}
+      </p>
     </footer>
   );
 }

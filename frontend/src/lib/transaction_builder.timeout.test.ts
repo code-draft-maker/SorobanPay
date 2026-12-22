@@ -11,7 +11,7 @@ jest.mock('@stellar/stellar-sdk', () => {
 
   const mockServer = {
     getAccount: jest.fn().mockResolvedValue({ id: 'GPUBKEY', sequence: '0' }),
-    // simulateTransaction used by checkAllowance — return a successful allowance sim
+    // Schema compatibility preflight — return a successful simulation.
     simulateTransaction: jest.fn().mockResolvedValue({ result: { retval: {} } }),
     prepareTransaction: jest.fn().mockResolvedValue({ toXDR: () => 'MOCK_XDR' }),
     sendTransaction: jest.fn().mockResolvedValue({ status: 'PENDING', hash: 'testhash123' }),
@@ -32,13 +32,13 @@ jest.mock('@stellar/stellar-sdk', () => {
     nativeToScVal: jest.fn().mockReturnValue({}),
     Address: jest.fn().mockReturnValue({ toScVal: jest.fn().mockReturnValue({}) }),
     // scValToNative is called by checkAllowance to decode the i128 allowance
-    scValToNative: jest.fn().mockReturnValue(9999999n),
+    scValToNative: jest.fn().mockReturnValue(1),
     xdr: {},
     SorobanRpc: {
       Server: jest.fn().mockReturnValue(mockServer),
       Api: {
         GetTransactionStatus: { SUCCESS: 'SUCCESS', FAILED: 'FAILED', NOT_FOUND },
-        // checkAllowance uses these type-guards to inspect the simulation result
+        // Schema compatibility preflight uses this type-guard.
         isSimulationError:   jest.fn().mockReturnValue(false),
         isSimulationSuccess: jest.fn().mockReturnValue(true),
       },
