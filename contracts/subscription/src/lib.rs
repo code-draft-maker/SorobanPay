@@ -10,11 +10,13 @@ use crate::error::ContractError;
 use crate::storage::{
     get_protocol_fee_config, has_execution_marker, set_protocol_fee_config, subscription_key,
     write_execution_marker, DataKey, ProtocolFeeConfig, SubscriptionData, CONTRACT_VERSION,
-    CURRENT_SCHEMA_VERSION, MAX_AMOUNT, MAX_FEE_BPS, MAX_TTL_LEDGERS, MIN_TTL_LEDGERS,
+    PendingTokenAllowlistChange, CURRENT_SCHEMA_VERSION, MAX_AMOUNT, MAX_FEE_BPS, MAX_TTL_LEDGERS, MIN_TTL_LEDGERS,
 };
 
 /// Maximum number of subscribers allowed in a single `batch_execute_payment` call.
 pub const BATCH_MAX_SIZE: u32 = 50;
+/// Minimum delay between an administrator scheduling and activating a token change.
+pub const TOKEN_ALLOWLIST_DELAY_SECONDS: u64 = 86_400;
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 
@@ -238,6 +240,96 @@ impl SubscriptionProtocol {
     /// No authorization is required.
     pub fn get_config(env: Env) -> Result<AdminConfig, ContractError> {
         env.storage().instance().get(&DataKey::AdminConfig).ok_or(ContractError::NotInitialized)
+    }
+
+    /// Schedule a token permission update at least 24 hours ahead. Only the
+    /// initialized administrator may schedule; one pending update is allowed
+    /// per token until it is activated or cancelled.
+    pub fn schedule_token_allowlist_change(
+        env: Env,
+        admin: Address,
+        token: Address,
+        allowed: bool,
+        activates_at: u64,
+    ) -> Result<(), ContractError> {
+        admin.require_auth();
+        let stored_admin: Address = env.storage().instance().get(&DataKey::Admin)
+            .ok_or(ContractError::NotInitialized)?;
+        if admin != stored_admin {
+            return Err(ContractError::NotAdmin);
+        }
+        let earliest = env.ledger().timestamp().checked_add(TOKEN_ALLOWLIST_DELAY_SECONDS)
+            .ok_or(ContractError::InvalidTimestamp)?;
+        if activates_at < earliest {
+            return Err(ContractError::TokenChangeDelayTooShort);
+        }
+        let key = DataKey::PendingTokenAllowlistChange(token);
+        if env.storage().instance().has(&key) {
+            return Err(ContractError::TokenChangeAlreadyPending);
+        }
+        env.storage().instance().set(&key, &PendingTokenAllowlistChange {
+            allowed,
+            activates_at,
+            proposed_by: admin,
+        });
+        Ok(())
+    }
+
+    /// Return a pending proposal without requiring authorization.
+    pub fn get_pending_token_allowlist_change(
+        env: Env,
+        token: Address,
+    ) -> Option<PendingTokenAllowlistChange> {
+        env.storage().instance().get(&DataKey::PendingTokenAllowlistChange(token))
+    }
+
+    /// Cancel a pending proposal. Only the initialized administrator may cancel.
+    pub fn cancel_token_allowlist_change(
+        env: Env,
+        admin: Address,
+        token: Address,
+    ) -> Result<(), ContractError> {
+        admin.require_auth();
+        let stored_admin: Address = env.storage().instance().get(&DataKey::Admin)
+            .ok_or(ContractError::NotInitialized)?;
+        if admin != stored_admin {
+            return Err(ContractError::NotAdmin);
+        }
+        let key = DataKey::PendingTokenAllowlistChange(token);
+        if !env.storage().instance().has(&key) {
+            return Err(ContractError::NoPendingTokenChange);
+        }
+        env.storage().instance().remove(&key);
+        Ok(())
+    }
+
+    /// Apply a pending proposal permissionlessly at the inclusive boundary
+    /// `ledger_timestamp >= activates_at`.
+    pub fn activate_token_allowlist_change(env: Env, token: Address) -> Result<(), ContractError> {
+        let key = DataKey::PendingTokenAllowlistChange(token.clone());
+        let pending: PendingTokenAllowlistChange = env.storage().instance().get(&key)
+            .ok_or(ContractError::NoPendingTokenChange)?;
+        if env.ledger().timestamp() < pending.activates_at {
+            return Err(ContractError::TokenChangeNotReady);
+        }
+        env.storage().instance().set(&DataKey::TokenAllowlistEnabled, &true);
+        let active_key = DataKey::TokenAllowed(token);
+        if pending.allowed {
+            env.storage().instance().set(&active_key, &true);
+        } else {
+            env.storage().instance().remove(&active_key);
+        }
+        env.storage().instance().remove(&key);
+        Ok(())
+    }
+
+    /// Return current effective permission. Before allowlist enablement the
+    /// contract remains open for backward compatibility.
+    pub fn is_token_allowed(env: Env, token: Address) -> bool {
+        let enabled: bool = env.storage().instance()
+            .get(&DataKey::TokenAllowlistEnabled).unwrap_or(false);
+        !enabled || env.storage().instance()
+            .get::<_, bool>(&DataKey::TokenAllowed(token)).unwrap_or(false)
     }
 
     /// Change the maximum amount accepted by `subscribe`.
@@ -527,6 +619,10 @@ impl SubscriptionProtocol {
         }
         if interval > 31_536_000 {
             return Err(ContractError::IntervalTooLong);
+        }
+
+        if !Self::is_token_allowed(env.clone(), token.clone()) {
+            return Err(ContractError::TokenNotAllowed);
         }
 
         // Allowance validation (#346).
@@ -1262,3 +1358,9 @@ mod regression_tests;
 
 #[cfg(test)]
 mod pause_resume_tests;
+
+#[cfg(test)]
+mod fee_rounding_tests;
+
+#[cfg(test)]
+mod token_allowlist_tests;

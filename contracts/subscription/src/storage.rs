@@ -53,6 +53,22 @@ pub enum DataKey {
 
     /// Optional maximum subscription amount for this deployment.
     MaxAmount,
+
+    /// Whether allowlist enforcement has been enabled by an activated proposal.
+    TokenAllowlistEnabled,
+    /// Active permission for a token; missing keys are denied after enablement.
+    TokenAllowed(Address),
+    /// Pending token configuration keyed by token contract address.
+    PendingTokenAllowlistChange(Address),
+}
+
+/// Publicly readable delayed token allowlist proposal.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingTokenAllowlistChange {
+    pub allowed: bool,
+    pub activates_at: u64,
+    pub proposed_by: Address,
 }
 
 /// Persistent on-chain record for a subscription.

@@ -41,4 +41,14 @@ pub enum ContractError {
     NotInitialized        = 17,
     /// Error code 19: subscription grace period has not elapsed.
     GracePeriodNotElapsed = 19,
+    /// Error code 30: activation was scheduled before the required delay.
+    TokenChangeDelayTooShort = 30,
+    /// Error code 31: this token already has a pending allowlist update.
+    TokenChangeAlreadyPending = 31,
+    /// Error code 32: no pending allowlist update exists for this token.
+    NoPendingTokenChange = 32,
+    /// Error code 33: delayed allowlist update is not ready to activate.
+    TokenChangeNotReady = 33,
+    /// Error code 34: token is not in the active allowlist.
+    TokenNotAllowed = 34,
 }

@@ -6,6 +6,11 @@ Full reference for all `SubscriptionProtocol` entry points, types, and error cod
 **Schema version:** `1`  
 **Network:** Stellar / Soroban
 
+Error numeric values are a stable public interface. The checked-in
+[`contracts/subscription/error-codes.txt`](../contracts/subscription/error-codes.txt)
+catalog is compared in contract CI; add new errors at unused values and do not
+renumber published values.
+
 ---
 
 ## Table of contents
@@ -19,6 +24,7 @@ Full reference for all `SubscriptionProtocol` entry points, types, and error cod
   - [expire_subscription](#expire_subscription)
    - [get_subscription](#get_subscription)
    - [initialize](#initialize)
+   - [Delayed token allowlist changes](#delayed-token-allowlist-changes)
    - [migrate](#migrate)
    - [get_version](#get_version)
    - [get_schema_version](#get_schema_version)
@@ -587,6 +593,24 @@ Rewrite the listed subscription records using the current schema, defaulting new
 
 ---
 
+## Delayed token allowlist changes
+
+Token permission changes use a 24-hour timelock. `schedule_token_allowlist_change(admin, token, allowed, activates_at)` requires authorization from the administrator stored by `initialize`; the requested timestamp must be at least 86,400 seconds after the current ledger timestamp. Only one change may be pending for each token. `get_pending_token_allowlist_change(token)` is permissionless and returns the proposed state, activation timestamp, and administrator.
+
+The administrator may cancel a pending change at any time with `cancel_token_allowlist_change(admin, token)`. Anyone may call `activate_token_allowlist_change(token)` once the ledger timestamp reaches the proposal timestamp. Activation is inclusive (`now >= activates_at`); an earlier call returns `TokenChangeNotReady`. The active state changes only on successful activation, and the pending record is then removed.
+
+For backwards compatibility, the contract remains open to all tokens until the first proposal is activated. That activation enables global allowlist enforcement: tokens without an active `allowed = true` entry are denied by `subscribe`. Operators should schedule all intended initial tokens before activating the first proposal. Existing subscriptions are not changed; the check applies to new subscriptions and subscription updates through `subscribe`. `is_token_allowed(token)` returns effective current permission without authorization.
+
+| Error | Code | Meaning |
+|---|---:|---|
+| `TokenChangeDelayTooShort` | 30 | Activation is less than 24 hours away |
+| `TokenChangeAlreadyPending` | 31 | A change for this token is already pending |
+| `NoPendingTokenChange` | 32 | No change exists to activate or cancel |
+| `TokenChangeNotReady` | 33 | The activation timestamp has not been reached |
+| `TokenNotAllowed` | 34 | Allowlist is enabled and the requested token is not active |
+
+---
+
 ### `get_version`
 
 Return the contract semantic version string (e.g. `"1.0.0"`). This is a compile-time constant — no storage read occurs.
@@ -663,7 +687,7 @@ Return all subscription key hashes indexed for a given merchant. Off-chain tools
 
 ## Error code reference
 
-Complete table of all 17 error codes with trigger conditions, affected entry points, and resolution guidance.
+Complete table of all 23 assigned error codes with trigger conditions, affected entry points, and resolution guidance.
 
 | Code | Name | Entry points | Trigger condition | Resolution |
 |------|------|-------------|-------------------|------------|
@@ -685,18 +709,26 @@ Complete table of all 17 error codes with trigger conditions, affected entry poi
 | 16 | `NotAdmin` | `migrate` | Caller ≠ stored admin address | Use the admin identity set during `initialize` |
 | 17 | `NotInitialized` | `migrate` | `initialize` not yet called | Call `initialize(admin)` first |
 | 19 | `GracePeriodNotElapsed` | `expire_subscription` | Overdue timestamp is absent or grace period has not elapsed | Wait until `overdue_since + grace_period` |
+| 30 | `TokenChangeDelayTooShort` | `schedule_token_allowlist_change` | Activation is less than 24 hours away | Choose a timestamp at least 86,400 seconds in the future |
+| 31 | `TokenChangeAlreadyPending` | `schedule_token_allowlist_change` | A change for this token is already pending | Activate or cancel the existing change first |
+| 32 | `NoPendingTokenChange` | `activate_token_allowlist_change`, `cancel_token_allowlist_change` | No proposal exists for this token | Schedule a change first |
+| 33 | `TokenChangeNotReady` | `activate_token_allowlist_change` | Current ledger timestamp is before activation time | Retry at or after `activates_at` |
+| 34 | `TokenNotAllowed` | `subscribe` | Allowlist is enabled and token is not active | Activate an allowlist change for the token |
 
 ### Errors returned per entry point
 
 | Entry point | Possible errors |
 |-------------|----------------|
-| `subscribe` | 1, 2, 3, 8, 9, 10, 11, 14 |
+| `subscribe` | 1, 2, 3, 8, 9, 10, 11, 14, 34 |
 | `execute_payment` | 4, 5, 6, 7, 8 |
 | `batch_execute_payment` | 8, 12, 13 |
 | `cancel` | 4 |
 | `expire_subscription` | 4, 8, 19 |
 | `get_subscription` | _(none — returns `Option`)_ |
 | `migrate` | 15, 16, 17 |
+| `schedule_token_allowlist_change` | 16, 17, 30, 31 |
+| `cancel_token_allowlist_change` | 16, 17, 32 |
+| `activate_token_allowlist_change` | 32, 33 |
 
 ---
 
