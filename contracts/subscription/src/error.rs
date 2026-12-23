@@ -47,4 +47,12 @@ pub enum ContractError {
     EffectiveTimeTooEarly = 24,
     /// Error code 25: no pending schedule change found.
     NoPendingSchedule     = 25,
+    /// Proposal is already past its expiry timestamp.
+    TransferProposalExpired = 26,
+    /// Active subscription no longer matches the proposal source snapshot.
+    TransferProposalStale = 27,
+    /// No pending transfer proposal exists for this subscription.
+    NoTransferProposal = 28,
+    /// Proposal expiry must be in the future.
+    InvalidProposalExpiry = 29,
 }

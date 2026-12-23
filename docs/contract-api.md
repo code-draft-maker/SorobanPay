@@ -6,6 +6,22 @@ Full reference for all `SubscriptionProtocol` entry points, types, and error cod
 **Schema version:** `1`  
 **Network:** Stellar / Soroban
 
+## Pending subscription transfer proposals
+
+The subscriber and current merchant can call
+`propose_subscription_transfer(subscriber, old_merchant, new_merchant, expires_at)`.
+The recipient can inspect it with `get_transfer_proposal` and accept or reject
+it. Acceptance requires the recipient's signature and checks that the active
+subscription still matches its amount, interval, next collection time, token,
+and payment nonce snapshot. A changed or removed source returns
+`TransferProposalStale`; an elapsed proposal returns
+`TransferProposalExpired`. Rejected and accepted proposals are removed, so the
+read-only view then returns no proposal.
+
+Protocol fees are rounded down in token base units:
+`fee = amount * fee_bps / 10000`. The merchant receives the remainder, so the
+collector and merchant transfers always sum to the authorized payment amount.
+
 ---
 
 ## Table of contents

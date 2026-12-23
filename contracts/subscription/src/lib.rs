@@ -11,6 +11,7 @@ use crate::storage::{
     get_protocol_fee_config, has_execution_marker, set_protocol_fee_config, subscription_key,
     write_execution_marker, DataKey, PendingScheduleChange, ProtocolFeeConfig, SubscriptionData, CONTRACT_VERSION,
     CURRENT_SCHEMA_VERSION, MAX_AMOUNT, MAX_FEE_BPS, MAX_TTL_LEDGERS, MIN_TTL_LEDGERS,
+    TransferProposal,
 };
 
 /// Maximum number of subscribers allowed in a single `batch_execute_payment` call.
@@ -1375,6 +1376,8 @@ impl SubscriptionProtocol {
         // Update merchant subscription indexes.
         index_remove(&env, &old_merchant, &old_hash);
         index_add(&env, &new_merchant, new_hash);
+        roster_remove(&env, &old_merchant, &subscriber);
+        roster_add(&env, &new_merchant, &subscriber);
 
         events::emit_subscription_transferred(
             &env,
@@ -1384,6 +1387,95 @@ impl SubscriptionProtocol {
             data.amount,
         );
 
+        Ok(())
+    }
+
+    /// Create a pending reassignment proposal. Subscriber and current merchant both authorize it.
+    pub fn propose_subscription_transfer(
+        env: Env, subscriber: Address, old_merchant: Address,
+        new_merchant: Address, expires_at: u64,
+    ) -> Result<(), ContractError> {
+        subscriber.require_auth();
+        old_merchant.require_auth();
+        let now = ledger_timestamp(&env)?;
+        if expires_at <= now { return Err(ContractError::InvalidProposalExpiry); }
+        if old_merchant == new_merchant { return Err(ContractError::SameMerchant); }
+        if subscriber == new_merchant { return Err(ContractError::SelfSubscription); }
+        let hash = subscription_key(&env, &subscriber, &old_merchant);
+        let key = DataKey::Subscription(hash.clone());
+        let data: SubscriptionData = env.storage().persistent().get(&key)
+            .ok_or(ContractError::NoActiveSubscription)?;
+        let proposal = TransferProposal {
+            subscriber: subscriber.clone(), old_merchant, new_merchant,
+            proposer: subscriber, expires_at, amount_snapshot: data.amount,
+            interval_snapshot: data.interval, next_payment_snapshot: data.next_payment,
+            payment_nonce_snapshot: data.payment_nonce, token_snapshot: data.token,
+            is_paused_snapshot: data.is_paused,
+            cancel_at_period_end_snapshot: data.will_cancel_at_period_end(),
+        };
+        let proposal_key = DataKey::TransferProposal(hash);
+        env.storage().persistent().set(&proposal_key, &proposal);
+        env.storage().persistent().extend_ttl(&proposal_key, MIN_TTL_LEDGERS, MAX_TTL_LEDGERS);
+        Ok(())
+    }
+
+    /// Read pending proposal details without changing proposal or subscription state.
+    pub fn get_transfer_proposal(
+        env: Env, subscriber: Address, old_merchant: Address,
+    ) -> Option<TransferProposal> {
+        let hash = subscription_key(&env, &subscriber, &old_merchant);
+        env.storage().persistent().get(&DataKey::TransferProposal(hash))
+    }
+
+    /// Accept a pending reassignment; rejects expired or stale source snapshots atomically.
+    pub fn accept_subscription_transfer(
+        env: Env, subscriber: Address, old_merchant: Address,
+    ) -> Result<(), ContractError> {
+        let hash = subscription_key(&env, &subscriber, &old_merchant);
+        let proposal_key = DataKey::TransferProposal(hash.clone());
+        let proposal: TransferProposal = env.storage().persistent().get(&proposal_key)
+            .ok_or(ContractError::NoTransferProposal)?;
+        proposal.new_merchant.require_auth();
+        if ledger_timestamp(&env)? >= proposal.expires_at {
+            return Err(ContractError::TransferProposalExpired);
+        }
+        let old_key = DataKey::Subscription(hash.clone());
+        let data: SubscriptionData = env.storage().persistent().get(&old_key)
+            .ok_or(ContractError::TransferProposalStale)?;
+        if data.amount != proposal.amount_snapshot || data.interval != proposal.interval_snapshot
+            || data.next_payment != proposal.next_payment_snapshot
+            || data.payment_nonce != proposal.payment_nonce_snapshot || data.token != proposal.token_snapshot
+            || data.is_paused != proposal.is_paused_snapshot
+            || data.will_cancel_at_period_end() != proposal.cancel_at_period_end_snapshot {
+            return Err(ContractError::TransferProposalStale);
+        }
+        let new_hash = subscription_key(&env, &subscriber, &proposal.new_merchant);
+        let new_key = DataKey::Subscription(new_hash.clone());
+        if env.storage().persistent().has(&new_key) {
+            return Err(ContractError::SubscriptionAlreadyExists);
+        }
+        env.storage().persistent().set(&new_key, &data);
+        env.storage().persistent().extend_ttl(&new_key, MIN_TTL_LEDGERS, MAX_TTL_LEDGERS);
+        env.storage().persistent().remove(&old_key);
+        index_remove(&env, &old_merchant, &hash);
+        index_add(&env, &proposal.new_merchant, new_hash);
+        roster_remove(&env, &old_merchant, &subscriber);
+        roster_add(&env, &proposal.new_merchant, &subscriber);
+        env.storage().persistent().remove(&proposal_key);
+        events::emit_subscription_transferred(&env, &subscriber, &old_merchant, &proposal.new_merchant, data.amount);
+        Ok(())
+    }
+
+    /// Reject and clear a pending proposal as its intended recipient.
+    pub fn reject_subscription_transfer(
+        env: Env, subscriber: Address, old_merchant: Address,
+    ) -> Result<(), ContractError> {
+        let hash = subscription_key(&env, &subscriber, &old_merchant);
+        let key = DataKey::TransferProposal(hash);
+        let proposal: TransferProposal = env.storage().persistent().get(&key)
+            .ok_or(ContractError::NoTransferProposal)?;
+        proposal.new_merchant.require_auth();
+        env.storage().persistent().remove(&key);
         Ok(())
     }
 
@@ -1465,3 +1557,9 @@ mod pause_resume_tests;
 
 #[cfg(test)]
 mod schedule_change_and_terms_tests;
+
+#[cfg(test)]
+mod cancel_period_end_tests;
+
+#[cfg(test)]
+mod transfer_proposal_tests;
