@@ -619,3 +619,16 @@ If your endpoint was down and you missed deliveries:
 - [API Cookbook](./api-cookbook.md) — Recipe 4: HMAC verification, Recipe 5: payment failure retry logic
 - [Webhooks system reference](./webhooks.md) — BullMQ queue, Redis fallback, endpoint management
 - [Security Model](./security.md) — full secrets management guidance
+# Destination and secret handling
+
+Webhook endpoints must use HTTP or HTTPS and resolve exclusively to public
+addresses. Localhost, private, link-local, and special-use addresses are
+rejected; destination policy is checked again before outbound delivery, and
+redirects are not followed.
+
+Signing secrets are stored as AES-256-GCM ciphertext. Configure
+`WEBHOOK_ENCRYPTION_KEY` as a base64 encoded 32-byte deployment secret. For
+rotation, set the new key as `WEBHOOK_ENCRYPTION_KEY` and the old key as
+`WEBHOOK_ENCRYPTION_KEY_PREVIOUS`; decrypt old records, then re-encrypt them
+under the new key before removing the previous key. Never put either key in
+source control or logs. API listing responses omit signing secrets.

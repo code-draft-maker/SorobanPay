@@ -79,6 +79,21 @@ export class EventIndexer {
   private retryScheduler: RetryScheduler | null = null;
   private _pollingTimer: ReturnType<typeof setTimeout> | null = null;
   private _stopped = false;
+  private _fetchInFlight = false;
+  private _consecutiveFailures = 0;
+  private _lastSuccessAt: string | null = null;
+  private _lastCursor: string | null = null;
+  private _lastLedger = 0;
+
+  getOperationalStatus() {
+    return {
+      lagging: this._lastSuccessAt === null ? null : this._consecutiveFailures > 0,
+      consecutiveFailures: this._consecutiveFailures,
+      lastSuccessAt: this._lastSuccessAt,
+      lastCursor: this._lastCursor?.slice(0, 128) ?? null,
+      lastLedger: this._lastLedger,
+    };
+  }
 
   constructor(rpcUrl: string, contractId: string) {
     this.rpcUrl = rpcUrl;
@@ -139,12 +154,12 @@ export class EventIndexer {
    * - Retries on transient RPC errors with exponential backoff.
    */
   async fetchAndStoreEventsWithCursor(): Promise<void> {
-    const cursor = await indexerStateService.getLastCursor();
-    const lastLedger = await indexerStateService.getLastProcessedLedger();
-
-    await withBackoff(
-      () => this._fetchBatch(cursor, lastLedger),
-      {
+    if (this._fetchInFlight) return;
+    this._fetchInFlight = true;
+    try {
+      const cursor = await indexerStateService.getLastCursor();
+      const lastLedger = await indexerStateService.getLastProcessedLedger();
+      await withBackoff(() => this._fetchBatch(cursor, lastLedger), {
         maxRetries: 5,
         baseDelayMs: 1_000,
         maxDelayMs: 60_000,
@@ -154,8 +169,15 @@ export class EventIndexer {
             `[indexer] RPC error, retry ${attempt}/5: ${(err as Error)?.message ?? err}`,
           );
         },
-      },
-    );
+      });
+      this._consecutiveFailures = 0;
+      this._lastSuccessAt = new Date().toISOString();
+    } catch (error) {
+      this._consecutiveFailures += 1;
+      throw error;
+    } finally {
+      this._fetchInFlight = false;
+    }
   }
 
   private async _fetchBatch(cursor: string | null, lastLedger: number): Promise<void> {
@@ -190,6 +212,8 @@ export class EventIndexer {
 
     // Persist cursor so restarts resume from here
     await indexerStateService.saveState(newCursor, newLedger);
+    this._lastCursor = newCursor;
+    this._lastLedger = newLedger;
     console.log(`[indexer] Cursor saved: ${newCursor}, ledger: ${newLedger}`);
   }
 

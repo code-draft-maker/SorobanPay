@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import prisma from '../lib/prisma';
 import { getTracer, withSpan, SpanKind } from '../lib/tracing';
 import { enqueueWebhookDelivery, getWebhookQueue } from './webhookQueue'; // BE-53
+import { decryptWebhookSecret, validateWebhookDestination } from './webhookSecurity';
 
 export type WebhookEventType = 'payment.executed' | 'payment.failed' | 'subscription.cancelled';
 
@@ -110,6 +111,10 @@ async function deliverWithRetry(
   payload: WebhookPayload,
   eventId: string,
 ): Promise<void> {
+  if (!(await validateWebhookDestination(endpoint.url))) {
+    throw new Error('Webhook destination rejected by outbound address policy');
+  }
+  const signingSecret = endpoint.secret ? decryptWebhookSecret(endpoint.secret) : null;
   const body = JSON.stringify({
     ...payload,
     // Embed the stable event ID in the payload body as well so merchants
@@ -145,8 +150,8 @@ async function deliverWithRetry(
         };
 
         // Add HMAC signature if the endpoint has a secret configured.
-        if (endpoint.secret) {
-          headers['X-SorobanPay-Signature'] = signPayload(body, endpoint.secret);
+        if (signingSecret) {
+          headers['X-SorobanPay-Signature'] = signPayload(body, signingSecret);
         }
 
         try {
@@ -154,6 +159,7 @@ async function deliverWithRetry(
             method: 'POST',
             headers,
             body,
+            redirect: 'manual',
             signal: AbortSignal.timeout(10_000),
           });
 
