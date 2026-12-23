@@ -362,11 +362,7 @@ git push origin main --follow-tags
 2. Select the tag `vX.Y.Z`.
 3. Title: `vX.Y.Z — <release theme>` (keep under 70 chars).
 4. Body: paste the versioned section from `CHANGELOG.md` verbatim.
-5. Attach the compiled WASM:
-   ```bash
-   make build
-   # Artifact: contracts/target/wasm32-unknown-unknown/release/soroban_subscription_contract.wasm
-   ```
+5. Publish the release. The `Contract release artifacts` workflow builds the tag with `Cargo.lock`, attaches the WASM, compiler metadata, and `SHA256SUMS`, and records the source commit plus the exact Rust and Cargo versions. See [contract release artifacts](contract-release-artifacts.md) for verification steps.
 6. Check **Set as the latest release** (or **pre-release** for release candidates).
 7. Publish.
 
