@@ -771,6 +771,7 @@ function AllowanceWarning({
 
 function ConfirmModal({
   merchantAddress,
+  feePayerAddress,
   tokenAddress,
   amount,
   interval,
@@ -779,6 +780,7 @@ function ConfirmModal({
   onCancel,
 }: {
   merchantAddress: string;
+  feePayerAddress: string;
   tokenAddress: string;
   amount: string;
   interval: string;
@@ -841,6 +843,7 @@ function ConfirmModal({
         <dl className="bg-gray-800/60 rounded-lg divide-y divide-gray-700 text-sm">
           {[
             { label: "Merchant address", value: merchantAddress, truncated: truncate(merchantAddress), full: merchantAddress },
+            { label: "Fee payer",        value: feePayerAddress, truncated: truncate(feePayerAddress), full: feePayerAddress },
             { label: "Token address",    value: tokenAddress,    truncated: truncate(tokenAddress),    full: tokenAddress },
             { label: "Amount",           value: `${amount} tokens`, truncated: `${amount} tokens`,       full: null },
             { label: "Interval",         value: `Every ${days} day${days !== 1 ? "s" : ""}`, truncated: `Every ${days} day${days !== 1 ? "s" : ""} (${Number(interval).toLocaleString()} s)`, full: null },
@@ -1930,6 +1933,7 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
       {showConfirm && (
         <ConfirmModal
           merchantAddress={merchantAddress}
+          feePayerAddress={publicKey ?? ''}
           tokenAddress={tokenAddress}
           amount={amount}
           interval={interval}
