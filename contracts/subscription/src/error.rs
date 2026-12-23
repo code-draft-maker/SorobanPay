@@ -41,4 +41,6 @@ pub enum ContractError {
     NotInitialized        = 17,
     /// Error code 19: subscription grace period has not elapsed.
     GracePeriodNotElapsed = 19,
+    /// Administrator or fee collector cannot be the contract itself.
+    InvalidProtocolAddress = 20,
 }

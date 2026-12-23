@@ -53,6 +53,16 @@ pub enum DataKey {
 
     /// Optional maximum subscription amount for this deployment.
     MaxAmount,
+    AdminConfig,
+    MerchantSubscriberCount(Address),
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdminConfig {
+    pub admin: Address,
+    pub max_amount: i128,
+    pub max_subscribers_per_merchant: u32,
 }
 
 /// Persistent on-chain record for a subscription.

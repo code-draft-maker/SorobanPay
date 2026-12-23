@@ -39,6 +39,7 @@ import { PrismaSubscriptionDB, fetchChainEventsFromDB } from './services/reconci
 import { getPrometheusMetrics } from './services/metricsService';
 import { startRetryWorker, shutdownRetryWorker } from './services/retryQueue';
 import { runTtlHealthCheck } from './services/ttlHealthMonitor'; // #1391
+import { createGracefulShutdown } from './lib/gracefulShutdown';
 
 // ─── Config ─────────────────────────────────────────────────────────────────
 const config = validateConfig();
@@ -198,7 +199,7 @@ cron.schedule('* * * * *', async () => {
 });
 
 // ─── Start ───────────────────────────────────────────────────────────────────
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`[server] SorobanPay backend running on port ${PORT}`);
   if (!operatorSecret) {
     console.warn('[scheduler] OPERATOR_SECRET not set — payment scheduler disabled.');
@@ -211,10 +212,20 @@ app.listen(PORT, () => {
   eventIndexer.fetchAndStoreEvents();
 });
 
-process.on('SIGTERM', async () => {
-  eventIndexer.stopPolling();   // BE-51: stop cursor-based polling
-  await shutdownRetryWorker();
-  process.exit(0);
-});
+const shutdown = createGracefulShutdown(server, async () => {
+  eventIndexer.stopPolling();
+  await Promise.allSettled([shutdownRetryWorker(), shutdownWebhookWorker()]);
+}, 10_000);
+let shutdownStarted = false;
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    if (shutdownStarted) return;
+    shutdownStarted = true;
+    void shutdown().then(() => process.exit(0)).catch(() => {
+      console.error('[server] graceful shutdown failed');
+      process.exit(1);
+    });
+  });
+}
 
 export default app;

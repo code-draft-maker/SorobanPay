@@ -8,7 +8,7 @@ use soroban_sdk::{contract, contractimpl, symbol_short, token, Address, BytesN, 
 
 use crate::error::ContractError;
 use crate::storage::{
-    get_protocol_fee_config, has_execution_marker, set_protocol_fee_config, subscription_key,
+    get_protocol_fee_config, has_execution_marker, set_protocol_fee_config, subscription_key, AdminConfig,
     write_execution_marker, DataKey, ProtocolFeeConfig, SubscriptionData, CONTRACT_VERSION,
     CURRENT_SCHEMA_VERSION, MAX_AMOUNT, MAX_FEE_BPS, MAX_TTL_LEDGERS, MIN_TTL_LEDGERS,
 };
@@ -205,6 +205,9 @@ impl SubscriptionProtocol {
     /// # Returns
     /// Nothing. Panics if the contract has already been initialized.
     pub fn initialize(env: Env, admin: Address) {
+        if admin == env.current_contract_address() {
+            panic!("contract address cannot administer itself");
+        }
         if env.storage().instance().has(&DataKey::Admin) {
             panic!("already initialized");
         }
@@ -212,7 +215,9 @@ impl SubscriptionProtocol {
         env.storage()
             .instance()
             .set(&DataKey::SchemaVersion, &CURRENT_SCHEMA_VERSION);
-        env.storage().instance().set(&DataKey::AdminConfig, &AdminConfig { admin, max_amount: MAX_AMOUNT });
+        env.storage().instance().set(&DataKey::AdminConfig, &AdminConfig {
+            admin, max_amount: MAX_AMOUNT, max_subscribers_per_merchant: 0,
+        });
     }
 
     /// Compatibility alias for [`initialize`].
@@ -309,6 +314,9 @@ impl SubscriptionProtocol {
         if admin != stored_admin {
             return Err(ContractError::NotAdmin);
         }
+        if stored_admin == env.current_contract_address() {
+            return Err(ContractError::InvalidProtocolAddress);
+        }
 
         let current_version: u32 = env
             .storage()
@@ -371,6 +379,9 @@ impl SubscriptionProtocol {
 
         if fee_bps > MAX_FEE_BPS {
             return Err(ContractError::FeeBpsTooHigh);
+        }
+        if fee_collector == env.current_contract_address() {
+            return Err(ContractError::InvalidProtocolAddress);
         }
 
         set_protocol_fee_config(&env, ProtocolFeeConfig { fee_bps, fee_collector });
@@ -1262,3 +1273,9 @@ mod regression_tests;
 
 #[cfg(test)]
 mod pause_resume_tests;
+
+#[cfg(test)]
+mod storage_limit_tests;
+
+#[cfg(all(test, feature = "upgrade-test"))]
+mod test_upgrade;
