@@ -6,6 +6,24 @@ Full reference for all `SubscriptionProtocol` entry points, types, and error cod
 **Schema version:** `1`  
 **Network:** Stellar / Soroban
 
+## Merchant enumeration and administration
+
+Merchant enumeration is bounded to 1,000 active subscriptions per merchant.
+Creating a new record at capacity returns `MerchantSubscriptionLimitReached`
+before writing the subscription, index, or roster. Re-subscribing an existing
+subscriber-merchant pair remains an update and does not consume another slot.
+
+`transfer_admin(current_admin, new_admin)` requires the stored administrator's
+signature and updates both the migration authority and configuration together.
+Individual subscription pause state does not block this recovery action; the
+contract has no global pause flag. The new administrator can immediately use
+administrator configuration methods, and the former administrator cannot.
+
+Migration fixtures cover the legacy `LegacySubscriptionData` layout and current
+`SubscriptionData` records. New optional fields must retain defaults when old
+records are read; schema upgrades must not discard token, amount, interval,
+next-payment, or pause state.
+
 ---
 
 ## Table of contents

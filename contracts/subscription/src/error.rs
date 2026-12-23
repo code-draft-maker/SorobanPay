@@ -47,4 +47,6 @@ pub enum ContractError {
     EffectiveTimeTooEarly = 24,
     /// Error code 25: no pending schedule change found.
     NoPendingSchedule     = 25,
+    /// Merchant enumeration is full; subscription was not written.
+    MerchantSubscriptionLimitReached = 26,
 }

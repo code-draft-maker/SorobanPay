@@ -53,7 +53,8 @@ pub enum DataKey {
 
     /// Optional maximum subscription amount for this deployment.
     MaxAmount,
-
+    AdminConfig,
+    MerchantSubscriberCount(Address),
     /// Pending schedule change: maps subscription key -> PendingScheduleChange (#1604)
     PendingSchedule(BytesN<32>),
 
@@ -68,6 +69,22 @@ pub struct PendingScheduleChange {
     pub new_amount: i128,
     pub new_interval: u64,
     pub effective_time: u64,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdminConfig {
+    pub admin: Address,
+    pub max_amount: i128,
+    pub max_subscribers_per_merchant: u32,
+}
+
+#[contracttype]
+#[derive(Clone, Debug, PartialEq)]
+pub struct AdminConfig {
+    pub admin: Address,
+    pub max_amount: i128,
+    pub max_subscribers_per_merchant: u32,
 }
 
 /// Persistent on-chain record for a subscription.

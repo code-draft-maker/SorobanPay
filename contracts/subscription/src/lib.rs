@@ -8,13 +8,15 @@ use soroban_sdk::{contract, contractimpl, symbol_short, token, Address, BytesN, 
 
 use crate::error::ContractError;
 use crate::storage::{
-    get_protocol_fee_config, has_execution_marker, set_protocol_fee_config, subscription_key,
+    get_protocol_fee_config, has_execution_marker, set_protocol_fee_config, subscription_key, AdminConfig,
     write_execution_marker, DataKey, PendingScheduleChange, ProtocolFeeConfig, SubscriptionData, CONTRACT_VERSION,
     CURRENT_SCHEMA_VERSION, MAX_AMOUNT, MAX_FEE_BPS, MAX_TTL_LEDGERS, MIN_TTL_LEDGERS,
 };
 
 /// Maximum number of subscribers allowed in a single `batch_execute_payment` call.
 pub const BATCH_MAX_SIZE: u32 = 50;
+/// Hard upper bound for a merchant's on-chain index and roster storage.
+pub const MAX_MERCHANT_SUBSCRIPTIONS: u32 = 1_000;
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 
@@ -212,7 +214,10 @@ impl SubscriptionProtocol {
         env.storage()
             .instance()
             .set(&DataKey::SchemaVersion, &CURRENT_SCHEMA_VERSION);
-        env.storage().instance().set(&DataKey::AdminConfig, &AdminConfig { admin, max_amount: MAX_AMOUNT });
+        env.storage().instance().set(&DataKey::AdminConfig, &AdminConfig {
+            admin: admin.clone(), max_amount: MAX_AMOUNT,
+            max_subscribers_per_merchant: MAX_MERCHANT_SUBSCRIPTIONS,
+        });
     }
 
     /// Compatibility alias for [`initialize`].
@@ -259,6 +264,21 @@ impl SubscriptionProtocol {
         let mut config: AdminConfig = Self::get_config(env.clone())?;
         if config.admin != admin { return Err(ContractError::NotAdmin); }
         config.max_amount = new_max;
+        env.storage().instance().set(&DataKey::AdminConfig, &config);
+        Ok(())
+    }
+
+    /// Transfer administrator authority. This configuration action remains available
+    /// while any individual subscription is paused; no global contract pause exists.
+    pub fn transfer_admin(env: Env, current_admin: Address, new_admin: Address) -> Result<(), ContractError> {
+        current_admin.require_auth();
+        if new_admin == current_admin { return Err(ContractError::NotAdmin); }
+        let stored: Address = env.storage().instance().get(&DataKey::Admin)
+            .ok_or(ContractError::NotInitialized)?;
+        if stored != current_admin { return Err(ContractError::NotAdmin); }
+        let mut config: AdminConfig = Self::get_config(env.clone())?;
+        config.admin = new_admin.clone();
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
         env.storage().instance().set(&DataKey::AdminConfig, &config);
         Ok(())
     }
@@ -529,6 +549,16 @@ impl SubscriptionProtocol {
             return Err(ContractError::IntervalTooLong);
         }
 
+        let hash = subscription_key(&env, &subscriber, &merchant);
+        let subscription_key_storage = DataKey::Subscription(hash.clone());
+        let index_key = DataKey::MerchantIndex(merchant.clone());
+        let index: Vec<BytesN<32>> = env.storage().persistent().get(&index_key)
+            .unwrap_or_else(|| Vec::new(&env));
+        if !env.storage().persistent().has(&subscription_key_storage)
+            && index.len() >= MAX_MERCHANT_SUBSCRIPTIONS {
+            return Err(ContractError::MerchantSubscriptionLimitReached);
+        }
+
         // Allowance validation (#346).
         let contract_address = env.current_contract_address();
         let token_client = token::Client::new(&env, &token);
@@ -559,8 +589,7 @@ impl SubscriptionProtocol {
         };
 
         // Compact key (#347): sha256(subscriber_xdr ++ merchant_xdr).
-        let hash = subscription_key(&env, &subscriber, &merchant);
-        let key = DataKey::Subscription(hash.clone());
+        let key = subscription_key_storage;
         env.storage().persistent().set(&key, &data);
         env.storage()
             .persistent()
@@ -1465,3 +1494,15 @@ mod pause_resume_tests;
 
 #[cfg(test)]
 mod schedule_change_and_terms_tests;
+
+#[cfg(test)]
+mod schedule_overflow_tests;
+
+#[cfg(test)]
+mod merchant_limit_tests;
+
+#[cfg(test)]
+mod admin_transfer_tests;
+
+#[cfg(all(test, feature = "upgrade-test"))]
+mod test_upgrade;
