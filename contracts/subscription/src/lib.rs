@@ -1262,3 +1262,9 @@ mod regression_tests;
 
 #[cfg(test)]
 mod pause_resume_tests;
+
+#[cfg(test)]
+mod batch_execute_payment_tests;
+
+#[cfg(test)]
+mod migration_retry_tests;

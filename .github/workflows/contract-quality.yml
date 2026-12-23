@@ -28,6 +28,9 @@ jobs:
       - name: Check contract formatting
         run: cargo fmt --manifest-path contracts/subscription/Cargo.toml -- --check
 
+      - name: Check exported contract method compatibility
+        run: bash scripts/check-contract-interface.sh
+
       - name: Prepare lockfile for audit
         run: |
           if [ ! -f contracts/subscription/Cargo.lock ]; then

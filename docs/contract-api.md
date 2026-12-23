@@ -561,7 +561,7 @@ stellar contract invoke \
 
 ### `migrate`
 
-Rewrite the listed subscription records using the current schema, defaulting newly added optional fields, then store `CURRENT_SCHEMA_VERSION`. Calling migration again for the current version is safe. Emits `contract_migrated` when the schema version advances.
+Advance the stored schema marker to `CURRENT_SCHEMA_VERSION`. The current migration has no per-subscription rewrite steps; the marker update and migration event are committed atomically by Soroban. If invocation fails, retry with the stored admin. A successful retry advances the marker; a retry after a committed migration returns `AlreadyMigrated`, which means the migration is already complete. Verify the outcome with `get_schema_version` before submitting another migration.
 
 **Authorization:** `admin` (the address stored by `initialize`) must sign.
 
@@ -570,7 +570,6 @@ Rewrite the listed subscription records using the current schema, defaulting new
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `admin` | `Address` | Must match the stored admin address |
-| `subscribers` | `Vec<(Address, Address)>` | Subscriber and merchant pairs whose records should be rewritten |
 
 #### Return value
 
@@ -581,9 +580,8 @@ Rewrite the listed subscription records using the current schema, defaulting new
 | Error | Code | Trigger |
 |-------|------|---------|
 | `NotInitialized` | 17 | `initialize` has not been called |
-| `Unauthorized` | 6 | `admin` does not match the stored admin address |
-| `NoActiveSubscription` | 4 | A listed subscriber and merchant pair has no stored subscription |
-| `AlreadyMigrated` | 15 | Stored schema version is newer than this contract |
+| `NotAdmin` | 16 | `admin` does not match the stored admin address |
+| `AlreadyMigrated` | 15 | The stored schema version is current or newer |
 
 ---
 
