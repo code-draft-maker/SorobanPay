@@ -30,12 +30,16 @@ describe('MerchantPortal Batch Execution and Error Boundary', () => {
         rowResults={new Map()}
         onRefresh={jest.fn()}
         hasMore={false}
+        merchantAddress="GMerchantAccount"
       />
     );
 
     const collectAllButton = screen.getByRole('button', { name: /collect all 1 due payments/i });
     expect(collectAllButton).toBeInTheDocument();
     fireEvent.click(collectAllButton);
+    expect(screen.getByRole('dialog')).toHaveTextContent('GMerchantAccount');
+    expect(onBatchCollect).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /confirm collection/i }));
     expect(onBatchCollect).toHaveBeenCalledWith([mockSubscriptions[0].subscriber]);
   });
 

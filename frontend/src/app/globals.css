@@ -118,6 +118,17 @@
     overflow-x: hidden;
   }
 
+  :where(button, input, select, textarea):disabled {
+    color: rgb(var(--content-disabled));
+    opacity: 1;
+    cursor: not-allowed;
+  }
+
+  :where(button, input, select, textarea):focus-visible {
+    outline: 2px solid rgb(var(--interactive-focus));
+    outline-offset: 2px;
+  }
+
   html:not(.dark) body {
     background-color: var(--color-bg);
     color: var(--color-text);

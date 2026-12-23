@@ -509,6 +509,7 @@ export default function MerchantPage() {
               onRefresh={refresh}
               hasMore={hasMore}
               onLoadMore={loadMore}
+              merchantAddress={publicKey}
             />
           </ErrorBoundary>
         </section>
