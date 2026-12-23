@@ -153,6 +153,14 @@ export function formatTokenWithSymbol(
   return symbol ? `${formatted} ${symbol}` : formatted;
 }
 
+/** Group the integer portion without converting token units through Number. */
+export function formatGroupedTokenAmount(amount: bigint, decimals: number): string {
+  const formatted = formatTokenAmount(amount, decimals, { trimTrailing: true });
+  const [whole, fraction] = formatted.split('.');
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
+}
+
 // ─── Amount Parsing ────────────────────────────────────────────────────────────
 
 /**

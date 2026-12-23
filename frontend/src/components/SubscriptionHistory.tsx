@@ -19,7 +19,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { Address } from "@stellar/stellar-sdk";
 import { AddressDisplay } from "@/components/AddressDisplay";
-import { formatTokenWithSymbol } from "@/lib/token_decimals";
+import { formatGroupedTokenAmount } from "@/lib/token_decimals";
 import { SkeletonSubscriptionList, useMinLoadingDuration } from "@/components/Skeleton";
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
@@ -43,7 +43,7 @@ export interface SubscriptionEntry {
 /** Computed subscription status */
 export interface SubscriptionStatus {
   subscription: SubscriptionEntry;
-  status: "active" | "paused" | "overdue" | "pending";
+  status: "active" | "paused" | "overdue" | "pending" | "grace-period" | "expired";
   nextPaymentIn: string; // e.g., "2 days, 3 hours"
   isOverdue: boolean;
   isPaused: boolean;
@@ -55,7 +55,7 @@ export interface SubscriptionStatus {
  * Calculate the current status of a subscription.
  * Status is computed based on timestamps and grace period.
  */
-function getSubscriptionStatus(
+export function getSubscriptionStatus(
   subscription: SubscriptionEntry,
   currentTimestamp: number,
 ): SubscriptionStatus {
@@ -66,11 +66,13 @@ function getSubscriptionStatus(
   const isOverdue = data.overdue_since !== null;
   const isPaused = data.is_paused;
 
-  let status: "active" | "paused" | "overdue" | "pending" = "active";
+  let status: SubscriptionStatus['status'] = "active";
   if (isPaused) {
     status = "paused";
   } else if (isOverdue) {
-    status = "overdue";
+    status = data.grace_period > 0 && now < Number(data.overdue_since) + data.grace_period
+      ? "grace-period"
+      : data.grace_period > 0 ? "expired" : "overdue";
   } else if (now < data.next_payment) {
     status = "pending";
   }
@@ -135,12 +137,14 @@ function formatFrequency(intervalSeconds: number): string {
 
 // ─── Status Indicator Components ────────────────────────────────────────────────
 
-function StatusBadge({ status }: { status: "active" | "paused" | "overdue" | "pending" }) {
+function StatusBadge({ status }: { status: SubscriptionStatus['status'] }) {
   const styles = {
     active: "bg-green-900/50 border-green-600/50 text-green-300",
     paused: "bg-yellow-900/50 border-yellow-600/50 text-yellow-300",
     overdue: "bg-red-900/50 border-red-600/50 text-red-300",
     pending: "bg-blue-900/50 border-blue-600/50 text-blue-300",
+    "grace-period": "bg-amber-900/50 border-amber-500/60 text-amber-200",
+    expired: "bg-red-950/70 border-red-500/70 text-red-200",
   };
 
   const labels = {
@@ -148,6 +152,8 @@ function StatusBadge({ status }: { status: "active" | "paused" | "overdue" | "pe
     paused: "Paused",
     overdue: "Overdue",
     pending: "Pending",
+    "grace-period": "Grace period",
+    expired: "Expired",
   };
 
   return (
@@ -160,8 +166,10 @@ function StatusBadge({ status }: { status: "active" | "paused" | "overdue" | "pe
             ? "bg-green-400"
             : status === "paused"
               ? "bg-yellow-400"
-              : status === "overdue"
+              : status === "overdue" || status === "expired"
                 ? "bg-red-400"
+                : status === "grace-period"
+                  ? "bg-amber-300"
                 : "bg-blue-400"
         }`}
         aria-hidden="true"
@@ -223,7 +231,7 @@ function SubscriptionCard({
         <div className="rounded bg-gray-800/30 p-2.5">
           <p className="text-gray-400 font-medium mb-0.5">Per Payment</p>
           <p className="font-mono text-gray-200 font-semibold">
-            {formatTokenWithSymbol(BigInt(data.amount), 7)}
+            {formatGroupedTokenAmount(BigInt(data.amount), 7)}
           </p>
         </div>
 
@@ -246,6 +254,14 @@ function SubscriptionCard({
           <p className="text-red-300 font-medium">
             ⚠ Overdue - Merchant can collect payment
           </p>
+        </div>
+      ) : subscriptionStatus === "grace-period" ? (
+        <div className="rounded bg-amber-900/20 border border-amber-600/40 p-2.5 text-xs text-amber-200">
+          Payment is overdue; the configured grace period is still active.
+        </div>
+      ) : subscriptionStatus === "expired" ? (
+        <div className="rounded bg-red-950/50 border border-red-500/50 p-2.5 text-xs text-red-200">
+          The grace period has expired. This subscription needs attention.
         </div>
       ) : (
         <div className="rounded bg-blue-900/20 border border-blue-600/30 p-2.5 text-xs">
