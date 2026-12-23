@@ -60,6 +60,10 @@ export class IndexerService {
   private readonly pool: Pool;
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
+  private pollInFlight = false;
+  private consecutiveFailures = 0;
+  private lastSuccessfulPollAt: string | null = null;
+  private lastPollError: string | null = null;
 
   constructor(config: IndexerConfig) {
     this.rpc = new SorobanRpc.Server(config.rpcUrl, { allowHttp: false });
@@ -106,7 +110,8 @@ export class IndexerService {
    * → save cursor. Schedules the next cycle when done.
    */
   async poll(): Promise<void> {
-    if (!this.running) return;
+    if (!this.running || this.pollInFlight) return;
+    this.pollInFlight = true;
 
     try {
       let cursor = await this.loadCursor();
@@ -139,13 +144,32 @@ export class IndexerService {
       if (totalProcessed > 0) {
         console.log(`[IndexerService] Processed ${totalProcessed} event(s).`);
       }
+      this.consecutiveFailures = 0;
+      this.lastPollError = null;
+      this.lastSuccessfulPollAt = new Date().toISOString();
     } catch (err) {
+      this.consecutiveFailures += 1;
+      this.lastPollError = err instanceof Error ? err.message.slice(0, 200) : 'Indexer persistence or RPC failure';
       console.error('[IndexerService] Poll error:', err);
     } finally {
+      this.pollInFlight = false;
       if (this.running) {
-        this.pollTimer = setTimeout(() => void this.poll(), this.pollIntervalMs);
+        const backoff = this.consecutiveFailures
+          ? Math.min(this.pollIntervalMs * 2 ** Math.min(this.consecutiveFailures, 5), 5 * 60_000)
+          : this.pollIntervalMs;
+        this.pollTimer = setTimeout(() => void this.poll(), backoff);
       }
     }
+  }
+
+  /** Safe operational signal; contains no payloads, addresses, or credentials. */
+  getBackpressureStatus(): { behind: boolean; consecutiveFailures: number; lastSuccessfulPollAt: string | null; lastError: string | null } {
+    return {
+      behind: this.consecutiveFailures > 0,
+      consecutiveFailures: this.consecutiveFailures,
+      lastSuccessfulPollAt: this.lastSuccessfulPollAt,
+      lastError: this.lastPollError,
+    };
   }
 
   // -------------------------------------------------------------------------
