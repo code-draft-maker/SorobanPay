@@ -6,6 +6,17 @@ Full reference for all `SubscriptionProtocol` entry points, types, and error cod
 **Schema version:** `1`  
 **Network:** Stellar / Soroban
 
+## Subscriber term updates
+
+`update_subscription(subscriber, merchant, new_amount, new_interval)` requires
+the subscriber's signature. It validates both terms and stores them together,
+while leaving the current `next_payment` timestamp unchanged so the active
+billing window is not reset. The contract emits the legacy `updated` event and
+the additive `terms_changed_v2` event. The latter carries `schema_version` and
+the old and new amount and interval values for indexers. Consumers should
+ignore unknown event topics and use the payload version when decoding
+`terms_changed_v2`.
+
 ---
 
 ## Table of contents
