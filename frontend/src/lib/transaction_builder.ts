@@ -1019,111 +1019,6 @@ function decodeBatchOutcomes(
   }
 }
 
-// ── update_subscription builder (Issue #768) ──────────────────────────────────
-
-/** Parameters for updating an existing subscription's amount and/or interval */
-export interface UpdateSubscriptionParams {
-  /** Subscriber Stellar G-address (must match the connected wallet) */
-  subscriber: string;
-  /** Merchant Stellar G-address */
-  merchant: string;
-  /** Replacement payment amount, in the token's smallest unit. Must be > 0. */
-  newAmount: number;
-  /** Replacement interval in seconds. Must be in [86400, 31536000]. */
-  newInterval: number;
-}
-
-/** Result of a successful update_subscription transaction */
-export interface UpdateSubscriptionResult {
-  txHash: string;
-}
-
-/**
- * Build, sign, and submit an `update_subscription` transaction.
- *
- * Unlike cancel + re-subscribe, the contract preserves the subscription's
- * current `next_payment` — the subscriber's billing cycle is not disrupted
- * by an amount/interval change.
- *
- * @param params            Subscriber, merchant, and the replacement amount/interval
- * @param contractId        Deployed SorobanPay contract address
- * @param publicKey         Connected subscriber's public key (from Freighter)
- * @param networkPassphrase Stellar network passphrase
- * @param rpcUrl            Soroban RPC endpoint URL
- * @returns                 Transaction hash of the confirmed transaction
- * @throws                  On validation failure, signing rejection, or RPC errors
- */
-export async function buildAndSubmitUpdateSubscription(
-  params: UpdateSubscriptionParams,
-  contractId: string,
-  publicKey: string,
-  networkPassphrase: string,
-  rpcUrl: string,
-): Promise<UpdateSubscriptionResult> {
-  // Validate before any network calls — same rules as subscribe().
-  params.subscriber = assertValidGAddress(params.subscriber, 'subscriber');
-  params.merchant = assertValidGAddress(params.merchant, 'merchant');
-  if (!Number.isInteger(params.newAmount) || params.newAmount <= 0) {
-    throw new Error('Amount must be a positive whole number');
-  }
-  if (
-    !Number.isInteger(params.newInterval) ||
-    params.newInterval < 86_400 ||
-    params.newInterval > 31_536_000
-  ) {
-    throw new Error(
-      'Interval must be a whole number of seconds between 86,400 (1 day) and 31,536,000 (365 days)',
-    );
-  }
-
-  const server = new SorobanRpc.Server(rpcUrl, { allowHttp: false });
-  const account = await server.getAccount(publicKey);
-  await requireCompatibleContractSchema(
-    server,
-    account,
-    contractId,
-    networkPassphrase,
-  );
-  const contract = new Contract(contractId);
-
-  const tx = new TransactionBuilder(account, {
-    fee: BASE_FEE,
-    networkPassphrase,
-  })
-    .addOperation(
-      contract.call(
-        'update_subscription',
-        new Address(params.subscriber).toScVal(),
-        new Address(params.merchant).toScVal(),
-        nativeToScVal(BigInt(params.newAmount), { type: 'i128' }),
-        nativeToScVal(BigInt(params.newInterval), { type: 'u64' }),
-      ),
-    )
-    .setTimeout(30)
-    .build();
-
-  let preparedTx: ReturnType<typeof TransactionBuilder.fromXDR>;
-  try {
-    preparedTx = await prepareTransactionWithDiagnostics(server, tx);
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Transaction preparation failed: ${msg}`);
-  }
-
-  const signedXdr = await signTx(preparedTx.toXDR(), networkPassphrase);
-  const parsedTx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
-  const sendResult = await server.sendTransaction(parsedTx);
-
-  if (sendResult.status === 'ERROR') {
-    throw new Error(
-      `Transaction submission failed: ${sendResult.errorResult?.toXDR('base64') ?? 'unknown error'}`,
-    );
-  }
-
-  const txHash = await pollForConfirmation(server, sendResult.hash);
-  return { txHash };
-}
-
 // ── update_subscription builder (Issue #794) ────────────────────────────────
 
 /** Parameters for updating an active subscription's amount and/or interval */
@@ -1133,7 +1028,7 @@ export interface UpdateSubscriptionParams {
   /** Merchant Stellar G-address */
   merchant: string;
   /** New payment amount as a positive integer (in token's smallest unit) */
-  newAmount: number;
+  newAmount: bigint;
   /** New payment interval in seconds [86400, 31536000] */
   newInterval: number;
 }
@@ -1157,8 +1052,7 @@ export interface UpdateSubscriptionResult {
  *
  * @param params            Subscriber, merchant, new amount, and new interval
  * @param contractId        Deployed SorobanPay contract address
- * @param publicKey         Connected wallet's public key (from Freighter) —
- *                          must equal `subscriber` or `oldMerchant`
+ * @param publicKey         Connected subscriber's public key (from Freighter)
  * @param networkPassphrase Stellar network passphrase
  * @param rpcUrl            Soroban RPC endpoint URL
  * @returns                 Transaction hash of the confirmed transaction
@@ -1173,8 +1067,13 @@ export async function buildAndSubmitUpdateSubscription(
 ): Promise<UpdateSubscriptionResult> {
   params.subscriber = assertValidGAddress(params.subscriber, 'subscriber');
   params.merchant = assertValidGAddress(params.merchant, 'merchant');
-  if (!Number.isInteger(params.newAmount) || params.newAmount <= 0) {
-    throw new Error('Amount must be a positive integer.');
+  if (params.subscriber !== publicKey) {
+    throw new Error(
+      'The connected wallet must be the subscriber to update this subscription.',
+    );
+  }
+  if (params.newAmount <= 0n || params.newAmount > 10n ** 18n) {
+    throw new Error('Amount must be a positive integer no greater than 10^18.');
   }
   if (
     !Number.isInteger(params.newInterval) ||
@@ -1203,7 +1102,7 @@ export async function buildAndSubmitUpdateSubscription(
         'update_subscription',
         new Address(params.subscriber).toScVal(),
         new Address(params.merchant).toScVal(),
-        nativeToScVal(BigInt(params.newAmount), { type: 'i128' }),
+        nativeToScVal(params.newAmount, { type: 'i128' }),
         nativeToScVal(BigInt(params.newInterval), { type: 'u64' }),
       ),
     )
@@ -1218,7 +1117,11 @@ export async function buildAndSubmitUpdateSubscription(
     throw new Error(`Transaction preparation failed: ${msg}`);
   }
 
-  const signedXdr = await signTx(preparedTx.toXDR(), networkPassphrase);
+  const signedXdr = await signTx(
+    preparedTx.toXDR(),
+    networkPassphrase,
+    publicKey,
+  );
   const parsedTx = TransactionBuilder.fromXDR(signedXdr, networkPassphrase);
   const sendResult = await server.sendTransaction(parsedTx);
 

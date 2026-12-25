@@ -14,7 +14,10 @@ import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
 import SubscriptionForm from "@/components/SubscriptionForm";
 import ContractFooter from "@/components/ContractFooter";
+import { WorkflowPageHeader } from "@/components/WorkflowPageHeader";
 import { useWallet } from "@/hooks/useWallet";
+import ResumeTransactionBanner from "@/components/ResumeTransactionBanner";
+import { NETWORK_PASSPHRASE, RPC_URL } from "@/constants/network";
 
 // ─── Stellar address patterns ─────────────────────────────────────────────────
 // G... for accounts (56 chars), C... for contracts (56 chars)
@@ -66,10 +69,11 @@ function SubscribePageInner() {
   return (
     <main className="min-h-screen flex flex-col items-center px-4 py-12">
       {/* Header */}
-      <div className="w-full max-w-lg mb-8 text-center">
-        <h1 className="text-4xl font-extrabold tracking-tight mb-2">SorobanPay</h1>
-        <p className="text-gray-400 text-sm">Decentralized recurring payments on Stellar</p>
-      </div>
+      <WorkflowPageHeader
+        title="Create Subscription"
+        subtitle="Authorize recurring payments on Stellar"
+        maxWidthClass="max-w-lg"
+      />
 
       {/* Pre-filled banner */}
       {hasPrefilledParams && (
@@ -132,7 +136,14 @@ function SubscribePageInner() {
 
       {/* Subscription form with pre-populated values */}
       {publicKey ? (
-        <SubscriptionForm initialValues={initialValues} />
+        <>
+          <ResumeTransactionBanner
+            publicKey={publicKey}
+            networkPassphrase={NETWORK_PASSPHRASE}
+            rpcUrl={RPC_URL}
+          />
+          <SubscriptionForm initialValues={initialValues} />
+        </>
       ) : (
         <div className="w-full max-w-lg rounded-2xl border border-gray-800 bg-gray-900/40 p-8 text-center space-y-3">
           <p className="text-2xl" aria-hidden="true">🔒</p>

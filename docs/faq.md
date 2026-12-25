@@ -34,6 +34,23 @@ Open Freighter and switch networks so it matches `NEXT_PUBLIC_NETWORK_PASSPHRASE
 
 No. The contract is non-custodial — every payment transfers tokens **directly from subscriber to merchant** via SEP-41 `transfer`. No balance is ever stored in the contract.
 
+## Payment Reports and CSV Export
+
+### How do I export payment history?
+
+Open the **Reports** page with the merchant wallet connected. The merchant
+account is taken from that wallet. Set the optional start date, end date, and
+status filters, then authorize access by signing the API challenge with
+Freighter. The same filters are applied to the table and CSV download; selected
+date-only boundaries include the entire UTC day.
+
+The API keeps the signed-in merchant identity scoped to its own report data.
+The short-lived authorization token stays in page memory and is cleared if the
+connected wallet changes. CSV files include both human-readable token amounts
+and raw integer amounts as text, avoiding JavaScript floating-point conversion.
+The API streams large exports; if the browser cannot save a stream directly,
+the download uses the browser's regular file download mechanism.
+
 ---
 
 ## Approval Flow
@@ -118,6 +135,15 @@ The first payment is collectible **immediately** after `subscribe` — the initi
 ---
 
 ## Subscription Cancellation
+
+### How do I change an active subscription amount?
+
+On the subscriber dashboard, choose **Change amount** for the subscription. Review
+the current and proposed amount and billing interval, then confirm to open Freighter.
+Only the connected subscriber can authorize the contract update. The dashboard
+reloads the terms from the contract after the transaction is confirmed; cancelling
+or re-subscribing is not required, and the existing next payment date is preserved.
+Amounts in this form are entered in the token's smallest units.
 
 ### How does a subscriber cancel?
 

@@ -20,6 +20,7 @@ import { retryQueue } from './services/retryQueue';
 import { startWebhookWorker, shutdownWebhookWorker } from './services/webhookQueue'; // BE-53
 import { apiLimiter } from './middleware/rateLimiter';
 import { versionMiddleware } from './middleware/versioning';
+import { maintenanceModeMiddleware } from './middleware/maintenanceMode';
 import summariesRouter from './routes/summaries';
 import reconcileRouter from './routes/reconcile';
 import subscriptionsRouter from './routes/subscriptions';
@@ -49,6 +50,7 @@ const app = express();
 
 app.use(cors());
 app.use(express.json());
+app.use(maintenanceModeMiddleware);
 
 // Dynamic tenant middleware
 try {

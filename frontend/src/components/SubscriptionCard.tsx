@@ -47,6 +47,8 @@ export interface SubscriptionCardProps {
   onCancelled: (key: string) => void;
   /** Called when the cancel flow starts/ends to update isCancelling state */
   onCancelStateChange: (key: string, cancelling: boolean) => void;
+  /** Called after a subscription update is confirmed on-chain */
+  onUpdated: (key: string) => void;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -78,9 +80,11 @@ export default function SubscriptionCard({
   cancelledAt,
   onCancelled,
   onCancelStateChange,
+  onUpdated,
 }: SubscriptionCardProps) {
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [showUpdateForm, setShowUpdateForm] = useState(false);
 
   const overdue = isOverdue(nextPayment);
 
@@ -256,7 +260,36 @@ export default function SubscriptionCard({
             'Cancel Subscription'
           )}
         </button>
+        <button
+          type="button"
+          onClick={() => setShowUpdateForm((visible) => !visible)}
+          disabled={isCancelling}
+          className="
+            w-full mt-2 rounded-lg border border-blue-700/50 bg-blue-900/20
+            px-4 py-2.5 text-sm font-semibold text-blue-300
+            hover:bg-blue-900/40 hover:border-blue-600 hover:text-blue-200
+            disabled:opacity-50 disabled:cursor-not-allowed
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
+            transition-colors
+          "
+        >
+          {showUpdateForm ? 'Close amount editor' : 'Change amount'}
+        </button>
       </article>
+
+      {showUpdateForm && (
+        <div className="mt-4">
+          <UpdateSubscriptionForm
+            initialValues={{
+              merchantAddress: merchant,
+              tokenAddress: token,
+              amount: amount.toString(),
+              interval: interval.toString(),
+            }}
+            onSuccess={() => onUpdated(subscriptionKey)}
+          />
+        </div>
+      )}
 
       {/* Confirmation dialog */}
       {showConfirm && (

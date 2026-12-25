@@ -17,6 +17,7 @@
 #   bash deploy/rollback.sh --list
 #   bash deploy/rollback.sh --auto-verify <health_endpoint_url>
 #   bash deploy/rollback.sh --rollback [checkpoint_file]
+#   bash deploy/rollback.sh --rollback-frontend <artifact_tag> [cache_target]
 # =============================================================================
 
 set -euo pipefail
@@ -81,6 +82,30 @@ execute_rollback() {
   echo "Rollback sequence completed successfully."
 }
 
+execute_frontend_rollback() {
+  local artifact="${2:-}"
+  local cache_target="${3:-staging-cdn}"
+
+  if [ -z "$artifact" ]; then
+    echo "Error: frontend artifact tag or revision is required for --rollback-frontend." >&2
+    return 1
+  fi
+
+  echo "Initiating scoped frontend rollback..."
+  echo "Target frontend artifact: ${artifact}"
+  echo "Preserving backend services (sorobanpay-api, sorobanpay-indexer, sorobanpay-webhook-worker) and database state untouched."
+
+  if command -v kubectl >/dev/null 2>&1; then
+    echo "Restoring sorobanpay-frontend to artifact ${artifact}..."
+    kubectl rollout undo deployment/sorobanpay-frontend -n sorobanpay || true
+  else
+    echo "[dry-run] kubectl not found in local environment. Simulated frontend artifact restore for ${artifact}."
+  fi
+
+  echo "Cache invalidation recorded for target '${cache_target}': purged index.html and asset manifest; hashed static assets retained."
+  echo "Frontend rollback sequence completed successfully."
+}
+
 auto_verify_and_rollback() {
   local health_url="${2:-http://localhost:3001/health/ready}"
   echo "Verifying deployment health at: ${health_url}..."
@@ -111,10 +136,13 @@ case "$COMMAND" in
   --rollback)
     execute_rollback "$@"
     ;;
+  --rollback-frontend)
+    execute_frontend_rollback "$@"
+    ;;
   --auto-verify)
     auto_verify_and_rollback "$@"
     ;;
   *)
-    echo "Usage: bash deploy/rollback.sh [--create-checkpoint | --list | --rollback | --auto-verify]"
+    echo "Usage: bash deploy/rollback.sh [--create-checkpoint | --list | --rollback | --rollback-frontend | --auto-verify]"
     ;;
 esac

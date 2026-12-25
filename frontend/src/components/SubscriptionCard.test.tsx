@@ -48,6 +48,7 @@ function makeProps(overrides: Partial<React.ComponentProps<typeof SubscriptionCa
     cancelledAt: null,
     onCancelled: jest.fn(),
     onCancelStateChange: jest.fn(),
+    onUpdated: jest.fn(),
     ...overrides,
   };
 }

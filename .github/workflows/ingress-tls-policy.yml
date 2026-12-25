@@ -1,0 +1,22 @@
+name: Ingress TLS Policy
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/k8s/**'
+      - 'deploy/test_ingress_tls_policy.sh'
+      - '.github/workflows/ingress-tls-policy.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/k8s/**'
+      - 'deploy/test_ingress_tls_policy.sh'
+      - '.github/workflows/ingress-tls-policy.yml'
+
+jobs:
+  validate-ingress-tls:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate ingress minimum TLS policy
+        run: bash deploy/test_ingress_tls_policy.sh
