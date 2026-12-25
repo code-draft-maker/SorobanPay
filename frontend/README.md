@@ -6,6 +6,7 @@ Next.js frontend for the SorobanPay recurring-payment protocol on Stellar/Soroba
 
 - [Quick start](#quick-start)
 - [Environment variables](#environment-variables)
+- [Merchant table display preferences](#merchant-table-display-preferences)
 - [Transaction builder interface](#transaction-builder-interface)
   - [How `buildAndSubmitSubscribe` works](#how-buildandsubmitsubscribe-works)
   - [Two-phase flow (recommended)](#two-phase-flow-recommended)
@@ -38,6 +39,21 @@ Open [http://localhost:3000](http://localhost:3000) and connect your Freighter w
 | `NEXT_PUBLIC_RPC_URL` | ✅ | Soroban RPC endpoint (e.g. `https://soroban-testnet.stellar.org`). |
 | `NEXT_PUBLIC_NETWORK_PASSPHRASE` | ✅ | Stellar network passphrase matching the RPC target. |
 | `NEXT_PUBLIC_NETWORK_NAME` | optional | Display label shown in the UI (`Testnet` / `Mainnet`). |
+
+## Merchant table display preferences
+
+The merchant portal remembers visible subscriber-table columns, the selected
+sort column and direction, and rows per page in this browser's local
+preferences. The default page size is 10; available sizes are 10, 25, 50, and
+100. Use **Display preferences → Reset display preferences** to restore the
+defaults. Preferences are local to the browser profile and are not synced.
+
+These settings only change the client-side presentation of subscriptions
+already loaded from the contract. **Load more** still fetches the next page of
+events, and display preferences do not change the underlying subscription
+data, payment eligibility, or wallet authorization. Search and status filters
+remain temporary and are not persisted. No wallet credentials or subscriber
+addresses are stored in these preferences.
 
 ---
 
