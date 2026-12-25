@@ -1276,3 +1276,30 @@ payment window), configure a proactive TTL refresh using the procedure in
 - [Soroban Storage and TTL](https://developers.stellar.org/docs/build/smart-contracts/storage/ttl)
 - `deploy/grafana/sorobanpay-dashboard.json` — pre-built Grafana dashboard
 - `deploy/prometheus/` — Prometheus scrape config and alert rules
+
+
+## Public API Maintenance Mode
+
+Operators can enable a reversible maintenance mode for the public API during planned migrations without scaling down workloads.
+
+### Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| `MAINTENANCE_MODE` | `false` | Set to `true` to return `503 Service Unavailable` for public API routes. |
+| `MAINTENANCE_MESSAGE` | `The API is currently undergoing scheduled maintenance. Please try again later.` | Optional operator message included in the `503` JSON response. |
+| `MAINTENANCE_RETRY_AFTER` | `300` | Optional `Retry-After` header value in seconds. |
+
+### Behavior
+
+- **Public API routes** return `503 Service Unavailable` with `Retry-After` header and JSON body:
+  ```json
+  {
+    "error": "Service Unavailable",
+    "code": "MAINTENANCE_MODE",
+    "message": "The API is currently undergoing scheduled maintenance. Please try again later."
+  }
+  ```
+- **Health probes** (`/health`, `/health/live`, `/health/ready`) and `/metrics` remain available.
+- **Read-only recovery endpoints** (`GET`/`HEAD` on `/api/reconcile` and `/api/v1/reconcile`) remain available.
+- **Reverting**: Set `MAINTENANCE_MODE=false` (or unset it) and reload the service configuration.

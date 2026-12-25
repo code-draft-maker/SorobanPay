@@ -6,6 +6,7 @@ Thank you for your interest in contributing! This guide covers development setup
 
 ## Table of Contents
 
+0. [Quick Start: Your First Small Contribution](#0-quick-start-your-first-small-contribution)
 1. [Code of Conduct](#1-code-of-conduct)
 2. [Development Environment Setup](#2-development-setup)
 3. [Code Style Guide (Rust + TypeScript)](#3-code-conventions)
@@ -14,6 +15,27 @@ Thank you for your interest in contributing! This guide covers development setup
 6. [Issue Templates & Triage Guide](#6-issue-triage-guide)
 7. [Security Vulnerability Reporting](#7-security-vulnerability-reporting)
 8. [Labels Reference](#8-labels-reference)
+
+---
+
+## 0. Quick Start: Your First Small Contribution
+
+If you are making a single small change (such as a documentation fix, a small bug fix, or a focused test), follow this shortest path from clone to PR:
+
+1. **Pick your area and install only what you need** (see [Development Environment Setup](#2-development-setup) for versions):
+   - **Contract (`contracts/`):** Rust + `wasm32-unknown-unknown` + Stellar CLI
+   - **Backend (`backend/`):** Node.js ≥ 18 + PostgreSQL ≥ 14
+   - **Frontend (`frontend/`):** Node.js ≥ 18
+2. **Create a branch** from `main` (e.g. `fix/short-description` or `docs/short-description`).
+3. **Make your change** and keep it focused:
+   - Keep the Soroban contract as the source of truth for on-chain state.
+   - Preserve existing API and wallet safety guarantees, and never log secrets or personally identifying data.
+   - Add or update a focused test covering the happy path and any relevant boundary or failure case.
+4. **Run the smallest relevant local checks:**
+   - **Contract:** `make test` (and `cargo fmt --check` for formatting)
+   - **Backend:** `cd backend && npx tsc --noEmit && npm test`
+   - **Frontend:** `cd frontend && npm run type-check && npm test`
+5. **Open a PR:** Use a clear title, reference the issue (`Closes #<id>`), and verify all CI formatting and test checks pass.
 
 ---
 
@@ -444,3 +466,7 @@ SorobanPay uses [`next-intl`](https://next-intl-docs.vercel.app/) for internatio
 4. **Test**:
    Verify that the language selector in the header switches to your new language and that layout direction matches (LTR or RTL).
 
+
+## GitHub Actions Pinning
+
+All third-party GitHub Actions in `.github/workflows/*.yml` must be pinned to a full-length 40-character commit SHA with a trailing version comment (e.g., `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4`). Automated monthly updates are configured in `.github/dependabot.yml` (`github-actions` ecosystem).

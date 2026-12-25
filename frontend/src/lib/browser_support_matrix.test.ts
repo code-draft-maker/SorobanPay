@@ -186,4 +186,25 @@ describe('Browser and Wallet Support Lifecycle Matrix (#1634)', () => {
       expect(Object.keys(LIFECYCLE_PROCEDURES)).toEqual(['add', 'drop', 'investigate']);
     });
   });
+
+  describe('Support Lifecycle Policy and Communication (#1827)', () => {
+    it('communicates actionable explanations and alternatives for all Unsupported and Degraded entries', () => {
+      const restricted = SUPPORT_MATRIX.filter(
+        (entry) => entry.status === 'Unsupported' || entry.status === 'Degraded'
+      );
+      expect(restricted.length).toBeGreaterThan(0);
+
+      for (const entry of restricted) {
+        expect(entry.actionableExplanation.trim().length).toBeGreaterThan(15);
+        expect(entry.recommendedAlternative).toBeDefined();
+        expect(entry.recommendedAlternative?.trim().length).toBeGreaterThan(0);
+      }
+    });
+
+    it('returns an explicit Unsupported evaluation with recovery guidance for unlisted combinations', () => {
+      const unlisted = evaluateSupport('Safari', 'Linux', 'Albedo');
+      expect(unlisted.status).toBe('Unsupported');
+      expect(unlisted.actionableExplanation.trim().length).toBeGreaterThan(15);
+    });
+  });
 });

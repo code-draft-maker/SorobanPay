@@ -1,5 +1,14 @@
 # Database Migration Compatibility and Rollout Matrix
 
+## Startup schema compatibility
+
+Backend roles verify their minimum migration set before opening the HTTP listener.
+Set `SERVICE_ROLE` to `api`, `indexer`, or `retry_worker` to use the role defaults,
+or set `REQUIRED_MIGRATION_VERSIONS` to a comma-separated list of migration name
+fragments. An incompatible deployment stops with an actionable missing-migration
+message. Apply the pending migrations and restart the role; do not bypass this
+check for rolling deployments.
+
 This document defines the schema migration lifecycle for SorobanPay's PostgreSQL database (managed via Prisma). It establishes the compatibility matrix for supported upgrade paths, identifies incompatible downgrade cases, defines backup expectations, and specifies pre-deploy and post-deploy verification commands for release checklists.
 
 ---
@@ -141,3 +150,17 @@ If version N application pods fail health checks or error rates spike:
      pg_restore --clean --if-exists -d "$DATABASE_URL" /backups/sorobanpay_pre_deploy_<timestamp>.dump
      ```
    - Re-route application traffic once restore is verified.
+
+---
+
+## 5. Migration Recovery Without Destructive Rollback Assumptions
+
+Do **not** assume every migration can be reversed with a `DOWN` script. Dropping columns or tables to "undo" a migration destroys data and breaks running `N-1` application pods. Always treat the Soroban smart contract as the source of truth for on-chain state, and avoid logging secrets, connection strings, or personally identifying data during recovery.
+
+### Recovery Playbook by Migration Class
+
+| Migration Class | Preflight Backup | Compatibility Check | Recovery Decision Point (On Failure) | Verification Before Resuming Services |
+|---|---|---|---|---|
+| **Expand (Additive)**<br>*(New table, nullable column, column with `DEFAULT`, `CREATE INDEX CONCURRENTLY`)* | Mandatory `pg_dump -Fc` + verified WAL/PITR | Run `migrationCompatibility` gate; verify `npx prisma migrate status` | **Stop safely:** Halt rollout. Roll back app pods (`kubectl rollout undo`). Leave additive schema in place—do **not** drop new columns/tables while `N-1` pods run. | `npx prisma migrate status` clean; `curl -fsS /health/ready` returns `200`; error rates normal. |
+| **Backfill / Constraint**<br>*(Dual-write, data backfill, adding `NOT NULL` or `CHECK` after backfill)* | Mandatory `pg_dump -Fc` + disk snapshot | Verify backfill completeness and `0` null/invalid rows before constraint | **Stop safely:** If constraint fails, abort migration (lock timeout `2s` prevents blocking). Keep nullable column, fix backfill script, and retry. Never force-drop populated columns. | Confirm constraint state in `pg_constraint`; verify `N` and `N-1` pods read/write consistently; `/health/ready` passes. |
+| **Contract (Destructive)**<br>*(Drop deprecated column/table, narrow type/enum)* | Mandatory `pg_dump -Fc` + PITR LSN recorded | Confirm `0` references in `N` and `N-1` pods; 1+ full release cycle elapsed | **No in-place rollback:** Enable `503` maintenance mode immediately. Restore from pre-migration `pg_dump` or PITR target time. Reconcile any missed on-chain events from Soroban contract state. | `pg_restore` / PITR completed without errors; `npx prisma migrate status` matches target release; `/health/ready` passes before lifting `503`. |

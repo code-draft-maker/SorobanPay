@@ -55,6 +55,12 @@ describe("token_decimals utilities", () => {
       expect(formatTokenAmount(1200n, 2, { trimTrailing: true })).toBe("12");
     });
 
+    it("formats 6 decimal tokens (USDC/EURC) correctly", () => {
+      expect(formatTokenAmount(1n, 6)).toBe("0.000001");
+      expect(formatTokenAmount(5_500_000n, 6)).toBe("5.500000");
+      expect(formatTokenAmount(5_500_000n, 6, { trimTrailing: true })).toBe("5.5");
+    });
+
     it("formats 7 decimal tokens (Stellar native) correctly", () => {
       expect(formatTokenAmount(1n, 7)).toBe("0.0000001");
       expect(formatTokenAmount(10_000_000n, 7)).toBe("1.0000000");
@@ -90,6 +96,12 @@ describe("token_decimals utilities", () => {
       expect(parseTokenAmount("1", 2)).toBe(100n);
       expect(parseTokenAmount("12.50", 2)).toBe(1250n);
       expect(parseTokenAmount("12.505", 2)).toBeNull(); // exceeds precision
+    });
+
+    it("parses 6 decimal tokens and rejects excess precision", () => {
+      expect(parseTokenAmount("0.000001", 6)).toBe(1n);
+      expect(parseTokenAmount("5.50", 6)).toBe(5_500_000n);
+      expect(parseTokenAmount("1.1234567", 6)).toBeNull(); // 7 decimals rejected for 6-dec token
     });
 
     it("parses 7 decimal tokens accurately", () => {

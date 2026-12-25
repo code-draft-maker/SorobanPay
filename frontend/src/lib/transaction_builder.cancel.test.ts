@@ -12,6 +12,7 @@ const NETWORK_PASSPHRASE = 'Test SDF Network ; September 2015';
 const RPC_URL = 'https://soroban-testnet.stellar.org';
 
 const mockGetAccount = jest.fn();
+const mockSimulateTransaction = jest.fn();
 const mockPrepareTransaction = jest.fn();
 const mockSendTransaction = jest.fn();
 const mockGetTransaction = jest.fn();
@@ -21,16 +22,19 @@ jest.mock('@stellar/stellar-sdk', () => {
   const actual = jest.requireActual('@stellar/stellar-sdk');
   return {
     ...actual,
+    scValToNative: jest.fn().mockReturnValue(1),
     SorobanRpc: {
       ...actual.SorobanRpc,
       Server: jest.fn().mockImplementation(() => ({
         getAccount: mockGetAccount,
+        simulateTransaction: mockSimulateTransaction,
         prepareTransaction: mockPrepareTransaction,
         sendTransaction: mockSendTransaction,
         getTransaction: mockGetTransaction,
       })),
       Api: {
         ...actual.SorobanRpc.Api,
+        isSimulationSuccess: jest.fn().mockReturnValue(true),
         GetTransactionStatus: {
           SUCCESS: 'SUCCESS',
           FAILED: 'FAILED',
@@ -48,6 +52,7 @@ jest.mock('@/lib/wallet_manager', () => ({
 describe('transaction_builder cancel flow', () => {
   beforeEach(() => {
     mockGetAccount.mockReset();
+    mockSimulateTransaction.mockReset();
     mockPrepareTransaction.mockReset();
     mockSendTransaction.mockReset();
     mockGetTransaction.mockReset();
@@ -60,6 +65,7 @@ describe('transaction_builder cancel flow', () => {
       accountId: () => VALID_G,
       sequence: '1000',
     });
+    mockSimulateTransaction.mockResolvedValue({ result: { retval: {} } });
     mockPrepareTransaction.mockImplementation((tx: { toXDR: () => string }) => ({
       toXDR: () => tx.toXDR(),
     }));

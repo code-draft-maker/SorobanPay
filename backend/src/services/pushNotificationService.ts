@@ -192,6 +192,9 @@ async function sendFcmMessage(
         }
       });
     });
+    req.setTimeout(Number(process.env.PUSH_PROVIDER_TIMEOUT_MS ?? 10_000), () => {
+      req.destroy(new Error('Push provider request timed out'));
+    });
 
     req.on('error', (err) => resolve({ success: false, error: err.message }));
     req.write(postData);
@@ -270,6 +273,9 @@ async function sendApnsMessage(
           }
         }
       });
+    });
+    req.setTimeout(Number(process.env.PUSH_PROVIDER_TIMEOUT_MS ?? 10_000), () => {
+      req.destroy(new Error('Push provider request timed out'));
     });
 
     req.on('error', (err) => resolve({ success: false, error: err.message }));

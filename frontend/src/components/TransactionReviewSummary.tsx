@@ -9,6 +9,8 @@
  * clear Fixed vs. Estimated indicators.
  */
 
+import { getNetworkInfo } from "@/lib/runtime_config";
+
 export interface TransactionReviewSummaryProps {
   merchantAddress: string;
   tokenAddress: string;
@@ -27,6 +29,7 @@ export interface TransactionReviewSummaryProps {
   confirmLabel?: string;
   backLabel?: string;
   isSubmitting?: boolean;
+  network?: string;
 }
 
 /**
@@ -93,7 +96,11 @@ export function TransactionReviewSummary({
   confirmLabel = "Confirm & Sign",
   backLabel = "Back",
   isSubmitting = false,
+  network,
 }: TransactionReviewSummaryProps) {
+  const activeNetwork = (network ?? getNetworkInfo().name ?? "").trim() || "Unknown";
+  const isMainnet = activeNetwork.toLowerCase() === "mainnet";
+  const isNonProduction = !isMainnet;
   const formattedAmount = formatTokenPrecision(amount, tokenDecimals);
   const formattedProtocolFee = formatTokenPrecision(protocolFee ?? "0", tokenDecimals);
   const totalTokenCost = formatTokenPrecision(
@@ -136,13 +143,27 @@ export function TransactionReviewSummary({
       aria-labelledby="tx-review-heading"
       className="rounded-xl bg-gray-900/80 border border-gray-700 p-4 sm:p-5 space-y-4 text-white"
     >
-      <div>
-        <h3 id="tx-review-heading" className="text-base sm:text-lg font-bold text-white">
-          Transaction Review
-        </h3>
-        <p className="text-xs sm:text-sm text-gray-400 mt-0.5">
-          Verify all recipient, schedule, and fee details before signing.
-        </p>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 id="tx-review-heading" className="text-base sm:text-lg font-bold text-white">
+            Transaction Review
+          </h3>
+          <p className="text-xs sm:text-sm text-gray-400 mt-0.5">
+            Verify all recipient, schedule, and fee details before signing.
+          </p>
+        </div>
+        <span
+          role="status"
+          aria-live="polite"
+          aria-label={`Active network: ${activeNetwork}${isNonProduction ? " (non-production)" : ""}`}
+          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold border ${
+            isMainnet
+              ? "bg-emerald-900/50 text-emerald-200 border-emerald-700/60"
+              : "bg-amber-900/50 text-amber-200 border-amber-600/60"
+          }`}
+        >
+          {activeNetwork}
+        </span>
       </div>
 
       <dl className="rounded-lg bg-gray-800/60 border border-gray-700/80 divide-y divide-gray-700/60 text-sm">

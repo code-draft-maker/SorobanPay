@@ -10,6 +10,9 @@ This document defines the user-impact Service Level Objectives (SLOs), alert thr
 | API Latency (p95) | `api` | <= 500ms p95 response time | `APILatencySLOBreach` | `> 0.5s` | `5m` |
 | Indexer Freshness | `indexer` | <= 60s behind latest ledger | `IndexerFreshnessSLOBreach` | `> 60s` | `3m` |
 | Webhook Delivery Lag (p95) | `webhook-worker` | <= 30s p95 delivery lag | `WebhookDeliveryLagSLOBreach` | `> 30s` | `5m` |
+| Ingress TLS Expiry (Warning) | `ingress` (`platform-infra`) | >= 14d remaining | `IngressCertificateExpiringSoon` | `< 14d` | `10m` |
+| Ingress TLS Expiry (Critical) | `ingress` (`platform-infra`) | >= 3d remaining | `IngressCertificateExpiryCritical` | `< 3d` | `5m` |
+| Ingress TLS Renewal | `ingress` (`platform-infra`) | `Ready=True` | `IngressCertificateRenewalFailed` | `condition="False"` | `15m` |
 
 Prometheus rules are defined in [deploy/prometheus/slo-rules.yml](../../deploy/prometheus/slo-rules.yml) and visualized in [deploy/grafana/sorobanpay-slo-dashboard.json](../../deploy/grafana/sorobanpay-slo-dashboard.json).
 
@@ -59,15 +62,22 @@ Prometheus rules are defined in [deploy/prometheus/slo-rules.yml](../../deploy/p
   2. Identify failing or slow merchant webhook endpoints causing retry amplification.
 - **Mitigation:** Scale `webhook-worker` replicas or circuit-break/rate-limit persistently failing merchant endpoints.
 
----
+### IngressCertificateExpiringSoon
 
-## Kubernetes Capacity & Scaling Dashboard
+- **Owning Service:** `ingress` (Owner routing: `platform-infra`)
+- **Severity:** `warning` (`< 14d`) / `critical` (`< 3d` via `IngressCertificateExpiryCritical`)
+- **Trigger:** `(certmanager_certificate_expiration_timestamp_seconds - time()) < (14 * 86400)` for `10m`
+- **Triage Steps:**
+  1. Identify affected hostnames and namespace from the alert's `hostnames` and `namespace` annotations.
+  2. Inspect certificate and order status: `kubectl describe certificate <name> -n <namespace>`.
+- **Recovery Action:** Trigger manual renewal with `cmctl renew <name> -n <namespace>` and confirm `kubectl get certificate <name> -n <namespace>` reports `READY=True`.
 
-Workload capacity for `api`, `indexer`, and `webhook-worker` is visualized in [deploy/grafana/sorobanpay-capacity-dashboard.json](../../deploy/grafana/sorobanpay-capacity-dashboard.json).
+### IngressCertificateRenewalFailed
 
-| Signal | Workloads | Warning Threshold | Critical Threshold |
-| --- | --- | --- | --- |
-| CPU Usage vs Requested | `api`, `indexer`, `webhook-worker` | `>= 70%` (HPA scale-up) | `>= 85%` |
-| Memory Usage vs Requested | `api`, `indexer`, `webhook-worker` | `>= 80%` (HPA secondary) | `>= 90%` |
-| Pod Restarts (15m) | `api`, `indexer`, `webhook-worker` | `>= 1` | `>= 3` |
-| HPA Replicas | `sorobanpay-api` | `>= 8` | `>= 10` (max) |
+- **Owning Service:** `ingress` (Owner routing: `platform-infra`)
+- **Severity:** `critical`
+- **Trigger:** `certmanager_certificate_ready_status{condition="False"} == 1` for `15m`
+- **Triage Steps:**
+  1. Check `cert-manager` controller logs and ACME challenge/order events for the affected hostnames.
+  2. Verify DNS-01/HTTP-01 solver reachability and ClusterIssuer credentials without logging secrets.
+- **Recovery Action:** Fix the solver/issuer issue, delete the failed `CertificateRequest` (`kubectl delete certificaterequest <req> -n <namespace>`), and run `cmctl renew <name> -n <namespace>` until `READY=True`.

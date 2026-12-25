@@ -23,17 +23,14 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+      - name: Setup Node.js and install dependencies
+        uses: ./.github/actions/setup-node-ci
         with:
-          node-version: 20
-          cache: npm
+          node-version: '20'
+          working-directory: backend
           cache-dependency-path: backend/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
 
       - name: TypeScript compilation check
         run: npm run type-check
@@ -44,7 +41,7 @@ jobs:
           CI: true
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v4
+        uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4
         with:
           files: backend/coverage/lcov.info
           flags: backend
