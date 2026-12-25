@@ -53,6 +53,7 @@ export interface MerchantSubscriptionsTableProps {
   onRefresh: () => void;
   hasMore: boolean;
   onLoadMore: () => void;
+  merchantAddress?: string;
 }
 
 type SubscriptionStatusFilter = 'all' | 'due' | 'not-due' | 'expired';
@@ -192,6 +193,7 @@ export default function MerchantSubscriptionsTable({
   onRefresh,
   hasMore,
   onLoadMore,
+  merchantAddress,
 }: MerchantSubscriptionsTableProps) {
   const [selectedSubscribers, setSelectedSubscribers] = useState<Set<string>>(
     new Set(),
@@ -307,6 +309,17 @@ export default function MerchantSubscriptionsTable({
   function handleBatchCollect() {
     const selected = [...selectedSubscribers];
     if (selected.length === 0) return;
+    pendingMerchant.current = merchantAddress;
+    setPendingBatch(selected);
+  }
+
+  function confirmBatchCollect() {
+    if (!pendingBatch?.length || pendingMerchant.current !== merchantAddress) {
+      setPendingBatch(null);
+      return;
+    }
+    const selected = pendingBatch;
+    setPendingBatch(null);
     setSelectedSubscribers(new Set());
     onBatchCollect(selected);
   }
@@ -827,6 +840,20 @@ export default function MerchantSubscriptionsTable({
           .filter(Boolean)
           .join(' ')}
       </div>
+      {pendingBatch && (
+        <div role="dialog" aria-modal="true" aria-labelledby="batch-confirm-title"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-lg rounded-xl border border-gray-600 bg-gray-900 p-5 text-white">
+            <h2 id="batch-confirm-title" className="text-lg font-semibold">Confirm batch collection</h2>
+            <p className="mt-2 text-sm">Merchant: <span className="break-all font-mono">{merchantAddress || 'Wallet unavailable'}</span></p>
+            <p className="mt-2 text-sm">Collect from {pendingBatch.length} selected subscriptions?</p>
+            <div className="mt-4 flex justify-end gap-3">
+              <button type="button" onClick={() => setPendingBatch(null)} className="rounded border border-gray-500 px-4 py-2">Cancel</button>
+              <button type="button" onClick={confirmBatchCollect} className="rounded bg-blue-600 px-4 py-2">Confirm collection</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
