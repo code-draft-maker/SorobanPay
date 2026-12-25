@@ -2045,6 +2045,8 @@ impl SubscriptionProtocol {
         // Update merchant subscription indexes.
         index_remove(&env, &old_merchant, &old_hash);
         index_add(&env, &new_merchant, new_hash);
+        roster_remove(&env, &old_merchant, &subscriber);
+        roster_add(&env, &new_merchant, &subscriber);
 
         events::emit_subscription_transferred(
             &env,
