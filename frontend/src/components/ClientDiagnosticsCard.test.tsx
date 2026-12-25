@@ -14,6 +14,10 @@ import ClientDiagnosticsCard, {
   assertDiagnosticsPayloadIsSafe,
   PRIVACY_NOTICE,
 } from './ClientDiagnosticsCard';
+import {
+  clearWalletDiagnostics,
+  mapUnsupportedWalletOperation,
+} from '@/lib/wallet_operation_fallbacks';
 
 jest.mock('@/constants/network', () => ({
   NETWORK_NAME: 'Testnet',
@@ -75,5 +79,27 @@ describe('ClientDiagnosticsCard Support View (#1576)', () => {
     fireEvent.click(copyBtn);
     expect(writeTextMock).toHaveBeenCalledTimes(1);
     expect(writeTextMock.mock.calls[0][0]).toContain('Testnet');
+  });
+
+  it('retains sanitized unsupported wallet operation errors in diagnostics without leaking secrets (#1789)', () => {
+    clearWalletDiagnostics();
+    const secretSeed = 'S' + 'D'.repeat(55);
+    mapUnsupportedWalletOperation(
+      new Error(`signMessage is not supported for ${secretSeed} private_key=leak Bearer tok_secret`),
+      { providerName: 'xBull' },
+    );
+
+    const payload = buildSanitizedDiagnostics(MOCK_PUBLIC_ADDRESS);
+    const jsonStr = JSON.stringify(payload);
+
+    expect(payload.lastUnsupportedWalletOperation).toBeDefined();
+    expect(payload.lastUnsupportedWalletOperation?.operation).toBe('sign_message');
+    expect(payload.lastUnsupportedWalletOperation?.providerName).toBe('xBull');
+    expect(assertDiagnosticsPayloadIsSafe(jsonStr)).toBe(true);
+    expect(jsonStr).not.toContain(secretSeed);
+    expect(jsonStr).not.toContain('tok_secret');
+    expect(jsonStr).not.toContain('leak');
+
+    clearWalletDiagnostics();
   });
 });
