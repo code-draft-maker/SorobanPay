@@ -34,6 +34,7 @@ ignore unknown event topics and use the payload version when decoding
    - [get_subscription](#get_subscription)
    - [preview_schedule](#preview_schedule)
    - [initialize](#initialize)
+   - [Delayed token allowlist changes](#delayed-token-allowlist-changes)
    - [migrate](#migrate)
    - [get_version](#get_version)
    - [get_schema_version](#get_schema_version)
@@ -840,6 +841,24 @@ Resets the migration progress state back to `Idle`, allowing operators to resume
 
 ---
 
+## Delayed token allowlist changes
+
+Token permission changes use a 24-hour timelock. `schedule_token_allowlist_change(admin, token, allowed, activates_at)` requires authorization from the administrator stored by `initialize`; the requested timestamp must be at least 86,400 seconds after the current ledger timestamp. Only one change may be pending for each token. `get_pending_token_allowlist_change(token)` is permissionless and returns the proposed state, activation timestamp, and administrator.
+
+The administrator may cancel a pending change at any time with `cancel_token_allowlist_change(admin, token)`. Anyone may call `activate_token_allowlist_change(token)` once the ledger timestamp reaches the proposal timestamp. Activation is inclusive (`now >= activates_at`); an earlier call returns `TokenChangeNotReady`. The active state changes only on successful activation, and the pending record is then removed.
+
+For backwards compatibility, the contract remains open to all tokens until the first proposal is activated. That activation enables global allowlist enforcement: tokens without an active `allowed = true` entry are denied by `subscribe`. Operators should schedule all intended initial tokens before activating the first proposal. Existing subscriptions are not changed; the check applies to new subscriptions and subscription updates through `subscribe`. `is_token_allowed(token)` returns effective current permission without authorization.
+
+| Error | Code | Meaning |
+|---|---:|---|
+| `TokenChangeDelayTooShort` | 30 | Activation is less than 24 hours away |
+| `TokenChangeAlreadyPending` | 31 | A change for this token is already pending |
+| `NoPendingTokenChange` | 32 | No change exists to activate or cancel |
+| `TokenChangeNotReady` | 33 | The activation timestamp has not been reached |
+| `TokenNotAllowed` | 34 | Allowlist is enabled and the requested token is not active |
+
+---
+
 ### `get_version`
 
 Return the contract semantic version string (e.g. `"1.0.0"`). This is a compile-time constant — no storage read occurs.
@@ -989,7 +1008,7 @@ Read-only query returning whether strict token allowlist enforcement is enabled.
 
 ## Error code reference
 
-Complete table of all 17 error codes with trigger conditions, affected entry points, and resolution guidance.
+Complete table of all 23 assigned error codes with trigger conditions, affected entry points, and resolution guidance.
 
 | Code | Name | Entry points | Trigger condition | Resolution |
 |------|------|-------------|-------------------|------------|

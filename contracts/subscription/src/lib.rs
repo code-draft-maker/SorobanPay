@@ -327,6 +327,96 @@ impl SubscriptionProtocol {
             .ok_or(ContractError::NotInitialized)
     }
 
+    /// Schedule a token permission update at least 24 hours ahead. Only the
+    /// initialized administrator may schedule; one pending update is allowed
+    /// per token until it is activated or cancelled.
+    pub fn schedule_token_allowlist_change(
+        env: Env,
+        admin: Address,
+        token: Address,
+        allowed: bool,
+        activates_at: u64,
+    ) -> Result<(), ContractError> {
+        admin.require_auth();
+        let stored_admin: Address = env.storage().instance().get(&DataKey::Admin)
+            .ok_or(ContractError::NotInitialized)?;
+        if admin != stored_admin {
+            return Err(ContractError::NotAdmin);
+        }
+        let earliest = env.ledger().timestamp().checked_add(TOKEN_ALLOWLIST_DELAY_SECONDS)
+            .ok_or(ContractError::InvalidTimestamp)?;
+        if activates_at < earliest {
+            return Err(ContractError::TokenChangeDelayTooShort);
+        }
+        let key = DataKey::PendingTokenAllowlistChange(token);
+        if env.storage().instance().has(&key) {
+            return Err(ContractError::TokenChangeAlreadyPending);
+        }
+        env.storage().instance().set(&key, &PendingTokenAllowlistChange {
+            allowed,
+            activates_at,
+            proposed_by: admin,
+        });
+        Ok(())
+    }
+
+    /// Return a pending proposal without requiring authorization.
+    pub fn get_pending_token_allowlist_change(
+        env: Env,
+        token: Address,
+    ) -> Option<PendingTokenAllowlistChange> {
+        env.storage().instance().get(&DataKey::PendingTokenAllowlistChange(token))
+    }
+
+    /// Cancel a pending proposal. Only the initialized administrator may cancel.
+    pub fn cancel_token_allowlist_change(
+        env: Env,
+        admin: Address,
+        token: Address,
+    ) -> Result<(), ContractError> {
+        admin.require_auth();
+        let stored_admin: Address = env.storage().instance().get(&DataKey::Admin)
+            .ok_or(ContractError::NotInitialized)?;
+        if admin != stored_admin {
+            return Err(ContractError::NotAdmin);
+        }
+        let key = DataKey::PendingTokenAllowlistChange(token);
+        if !env.storage().instance().has(&key) {
+            return Err(ContractError::NoPendingTokenChange);
+        }
+        env.storage().instance().remove(&key);
+        Ok(())
+    }
+
+    /// Apply a pending proposal permissionlessly at the inclusive boundary
+    /// `ledger_timestamp >= activates_at`.
+    pub fn activate_token_allowlist_change(env: Env, token: Address) -> Result<(), ContractError> {
+        let key = DataKey::PendingTokenAllowlistChange(token.clone());
+        let pending: PendingTokenAllowlistChange = env.storage().instance().get(&key)
+            .ok_or(ContractError::NoPendingTokenChange)?;
+        if env.ledger().timestamp() < pending.activates_at {
+            return Err(ContractError::TokenChangeNotReady);
+        }
+        env.storage().instance().set(&DataKey::TokenAllowlistEnabled, &true);
+        let active_key = DataKey::TokenAllowed(token);
+        if pending.allowed {
+            env.storage().instance().set(&active_key, &true);
+        } else {
+            env.storage().instance().remove(&active_key);
+        }
+        env.storage().instance().remove(&key);
+        Ok(())
+    }
+
+    /// Return current effective permission. Before allowlist enablement the
+    /// contract remains open for backward compatibility.
+    pub fn is_token_allowed(env: Env, token: Address) -> bool {
+        let enabled: bool = env.storage().instance()
+            .get(&DataKey::TokenAllowlistEnabled).unwrap_or(false);
+        !enabled || env.storage().instance()
+            .get::<_, bool>(&DataKey::TokenAllowed(token)).unwrap_or(false)
+    }
+
     /// Change the maximum amount accepted by `subscribe`.
     ///
     /// # Parameters
