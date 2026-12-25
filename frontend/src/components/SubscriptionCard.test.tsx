@@ -71,6 +71,48 @@ describe('SubscriptionCard – rendering', () => {
     expect(screen.getByText(/GBBBBBBB/)).toBeInTheDocument();
   });
 
+  it('renders verified merchant name with Verified provenance and copyable full address', () => {
+    render(
+      <SubscriptionCard
+        {...makeProps({
+          merchantName: 'Acme Streaming',
+          merchantNameSource: 'verified',
+        })}
+      />,
+    );
+    expect(screen.getByText('Acme Streaming')).toBeInTheDocument();
+    expect(screen.getByLabelText('Verified merchant name')).toHaveTextContent('Verified');
+    expect(screen.getByText(/GBBBBBBB/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy merchant address' })).toBeInTheDocument();
+  });
+
+  it('renders user-provided merchant name with Saved label provenance by default', () => {
+    render(
+      <SubscriptionCard
+        {...makeProps({
+          merchantName: 'My Gym',
+        })}
+      />,
+    );
+    expect(screen.getByText('My Gym')).toBeInTheDocument();
+    expect(screen.getByLabelText('User-provided merchant name')).toHaveTextContent('Saved label');
+    expect(screen.queryByText('Verified')).not.toBeInTheDocument();
+  });
+
+  it('omits merchant name and provenance badge when merchantName is blank', () => {
+    render(
+      <SubscriptionCard
+        {...makeProps({
+          merchantName: '   ',
+          merchantNameSource: 'verified',
+        })}
+      />,
+    );
+    expect(screen.queryByLabelText('Verified merchant name')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('User-provided merchant name')).not.toBeInTheDocument();
+    expect(screen.getByText(/GBBBBBBB/)).toBeInTheDocument();
+  });
+
   it('renders truncated token address', () => {
     render(<SubscriptionCard {...makeProps()} />);
     expect(screen.getByText(/CAAAAAA/)).toBeInTheDocument();

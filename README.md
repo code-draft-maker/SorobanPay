@@ -681,6 +681,8 @@ Once the wallet is connected, a **Payment History** placeholder card is shown be
 
 The `SubscriptionForm` component reflects the wallet and transaction lifecycle through distinct visual states. Contributors should maintain these states when modifying the form.
 
+`SubscriptionCard` can also display an optional `merchantName` alongside the truncated merchant address and copy button, distinguishing `verified` names (`Verified`) from `user`-provided labels (`Saved label`, default) so unverified labels never imply verification.
+
 | State | Trigger | UI indicator | Submit button |
 |-------|---------|-------------|---------------|
 | **Disconnected** | `publicKey` is `null` (Freighter not connected or not approved) | Gray badge: "Disconnected" with dim dot | Disabled; yellow hint: "Connect your Freighter wallet to enable submission." |
