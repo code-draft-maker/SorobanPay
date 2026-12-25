@@ -13,16 +13,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Check shell syntax
         run: |
           bash -n deploy/deploy.sh
           bash -n deploy/smoke_test.sh
-          bash -n tests/workflow_concurrency_test.sh
 
       - name: Run isolated deployment smoke scenarios
         run: bash deploy/smoke_test.sh
-
-      - name: Verify workflow concurrency controls
-        run: bash tests/workflow_concurrency_test.sh

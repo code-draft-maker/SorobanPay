@@ -73,6 +73,22 @@ describe('Webhook Signing Key Rotation & Identifiers (#1596)', () => {
     expect(verifyWebhookSignatureWithKeys(payload, sig.signatureHeader, [expiredKey])).toBe(false);
   });
 
+  it('rejects revoked keys and unknown keyIds', () => {
+    const revokedKey: SigningKey = {
+      keyId: 'key_revoked',
+      secret: 'revoked_secret_1234567890',
+      status: 'revoked',
+      createdAt: new Date(Date.now() - 100_000),
+    };
+
+    const payload = '{"event":"payment.executed"}';
+    const revokedSig = signPayloadWithKey(payload, revokedKey);
+    expect(verifyWebhookSignatureWithKeys(payload, revokedSig.signatureHeader, [revokedKey], revokedSig.keyId)).toBe(false);
+
+    const activeSig = signPayloadWithKey(payload, initialKey);
+    expect(verifyWebhookSignatureWithKeys(payload, activeSig.signatureHeader, [initialKey], 'key_unknown')).toBe(false);
+  });
+
   it('toSafeKeyMetadata excludes raw secret and only displays hint', () => {
     const meta = toSafeKeyMetadata(initialKey);
     expect((meta as any).secret).toBeUndefined();

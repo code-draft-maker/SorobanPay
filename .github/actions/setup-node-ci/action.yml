@@ -1,0 +1,41 @@
+name: Setup Node.js and Install Dependencies
+description: Consolidates Node.js setup, lockfile-scoped npm caching, and timed dependency installation.
+
+inputs:
+  node-version:
+    description: Node.js version to install
+    required: false
+    default: '20'
+  working-directory:
+    description: Package directory containing package-lock.json
+    required: true
+  cache-dependency-path:
+    description: Path to package-lock.json for cache key scoping
+    required: true
+
+outputs:
+  install-duration-ms:
+    description: Duration of npm ci in milliseconds
+    value: ${{ steps.install.outputs.duration_ms }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node.js ${{ inputs.node-version }}
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
+
+    - name: Install dependencies (timed)
+      id: install
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        start_ms=$(date +%s%3N)
+        npm ci
+        end_ms=$(date +%s%3N)
+        duration_ms=$((end_ms - start_ms))
+        echo "duration_ms=${duration_ms}" >> "$GITHUB_OUTPUT"
+        echo "Dependency install (${{ inputs.working-directory }}): ${duration_ms} ms" >> "$GITHUB_STEP_SUMMARY"

@@ -101,4 +101,29 @@ describe("TransactionReviewSummary", () => {
     expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Submitting…" })).toBeDisabled();
   });
+
+  it("displays and announces the active network badge, distinguishing non-production from mainnet", () => {
+    const { rerender } = render(
+      <TransactionReviewSummary {...baseProps} network="Testnet" />,
+    );
+
+    const testnetBadge = screen.getByRole("status", {
+      name: /Active network: Testnet \(non-production\)/i,
+    });
+    expect(testnetBadge).toHaveTextContent("Testnet");
+    expect(testnetBadge).toHaveAttribute("aria-live", "polite");
+    expect(testnetBadge.className).toContain("amber");
+
+    rerender(<TransactionReviewSummary {...baseProps} network="Mainnet" />);
+    const mainnetBadge = screen.getByRole("status", {
+      name: /Active network: Mainnet$/i,
+    });
+    expect(mainnetBadge).toHaveTextContent("Mainnet");
+    expect(mainnetBadge.className).toContain("emerald");
+
+    rerender(<TransactionReviewSummary {...baseProps} network="   " />);
+    expect(
+      screen.getByRole("status", { name: /Active network: Unknown \(non-production\)/i }),
+    ).toHaveTextContent("Unknown");
+  });
 });

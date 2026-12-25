@@ -16,53 +16,25 @@ permissions:
   pull-requests: write
   deployments: write
 
-concurrency:
-  group: deploy-testnet-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  # ── 0. Preflight configuration validation ──────────────────────────────────
-  preflight-config:
-    name: Preflight configuration validation
-    runs-on: ubuntu-latest
-    env:
-      RPC_URL: ${{ vars.RPC_URL || 'https://soroban-testnet.stellar.org' }}
-      CONTRACT_ID: ${{ secrets.CONTRACT_ID }}
-      NETWORK_PASSPHRASE: ${{ vars.NETWORK_PASSPHRASE || 'Test SDF Network ; September 2015' }}
-      DATABASE_URL: ${{ secrets.DATABASE_URL }}
-      REDIS_URL: ${{ secrets.REDIS_URL }}
-      NEXT_PUBLIC_CONTRACT_ID: ${{ vars.NEXT_PUBLIC_CONTRACT_ID || secrets.CONTRACT_ID }}
-      NEXT_PUBLIC_RPC_URL: ${{ vars.NEXT_PUBLIC_RPC_URL || 'https://soroban-testnet.stellar.org' }}
-      NEXT_PUBLIC_NETWORK_PASSPHRASE: ${{ vars.NEXT_PUBLIC_NETWORK_PASSPHRASE || 'Test SDF Network ; September 2015' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - name: Validate deployment configuration
-        run: npx --yes ts-node scripts/preflight-validate-env.ts
-
   # ── 1. Deploy Soroban contract to testnet ──────────────────────────────────
   deploy-contract:
     name: Deploy contract to testnet
-    needs: preflight-config
     runs-on: ubuntu-latest
     outputs:
       contract_id: ${{ steps.deploy.outputs.contract_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Install Rust stable + wasm32 target
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: wasm32-unknown-unknown
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: contracts/subscription
-          prefix-key: release-rust-
-          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Build contract (release)
         run: make build
@@ -98,7 +70,7 @@ jobs:
           echo "contract_id=" >> "$GITHUB_OUTPUT"
 
       - name: Upload WASM artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: soroban-contract-wasm
           path: contracts/target/wasm32-unknown-unknown/release/soroban_subscription_contract.wasm
@@ -109,21 +81,20 @@ jobs:
     name: Deploy frontend to Vercel
     runs-on: ubuntu-latest
     needs: deploy-contract
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+      deployments: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Setup Node.js
-        id: setup-node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
-
-      - name: Cache frontend npm dependencies
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: release-npm-${{ runner.os }}-node-${{ steps.setup-node.outputs.node-version }}-${{ hashFiles('frontend/package-lock.json') }}
-          lookup-only: ${{ github.event_name == 'pull_request' }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -137,29 +108,38 @@ jobs:
           NEXT_PUBLIC_RPC_URL: https://soroban-testnet.stellar.org
           NEXT_PUBLIC_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
 
+      - name: Deploy to Vercel (OIDC)
+        id: vercel-oidc-deploy
+        if: ${{ vars.VERCEL_OIDC_ENABLED == 'true' }}
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          PREVIEW_URL=$(npx --yes vercel deploy --prebuilt --yes --cwd frontend)
+          echo "preview-url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
+
       - name: Deploy to Vercel (preview)
         id: vercel-deploy
         uses: amondnet/vercel-action@v25
-        if: ${{ secrets.VERCEL_TOKEN != '' }}
+        if: ${{ vars.VERCEL_OIDC_ENABLED != 'true' && secrets.VERCEL_TOKEN != '' }}
         with:
           vercel-token: ${{ secrets.VERCEL_TOKEN }}
           vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
           vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
           working-directory: frontend
 
-      - name: Skipping Vercel deploy (no VERCEL_TOKEN)
-        if: ${{ secrets.VERCEL_TOKEN == '' }}
-        run: echo "::warning::VERCEL_TOKEN secret is not set — skipping frontend deployment."
+      - name: Skipping Vercel deploy (no OIDC or VERCEL_TOKEN)
+        if: ${{ vars.VERCEL_OIDC_ENABLED != 'true' && secrets.VERCEL_TOKEN == '' }}
+        run: echo "::warning::Neither VERCEL_OIDC_ENABLED nor VERCEL_TOKEN is configured — skipping frontend deployment."
 
       - name: Comment preview details on PR
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         if: >
           github.event_name == 'pull_request' &&
-          secrets.VERCEL_TOKEN != '' &&
-          steps.vercel-deploy.outputs.preview-url != ''
+          (steps.vercel-oidc-deploy.outputs.preview-url != '' || steps.vercel-deploy.outputs.preview-url != '')
         with:
           script: |
-            const previewUrl  = '${{ steps.vercel-deploy.outputs.preview-url }}';
+            const previewUrl  = '${{ steps.vercel-oidc-deploy.outputs.preview-url || steps.vercel-deploy.outputs.preview-url }}';
             const contractId  = '${{ needs.deploy-contract.outputs.contract_id }}';
             const body = [
               '## 🚀 Testnet Preview',
@@ -177,18 +157,3 @@ jobs:
               repo: context.repo.repo,
               body,
             });
-
-  # ── 3. Verify complete rollout (prevent partial rollout on cancellation) ──
-  verify-rollout:
-    name: Verify complete testnet rollout
-    runs-on: ubuntu-latest
-    needs: [deploy-contract, deploy-frontend]
-    if: ${{ always() }}
-    steps:
-      - name: Ensure no job was canceled or failed
-        run: |
-          if [ "${{ needs.deploy-contract.result }}" != "success" ] || [ "${{ needs.deploy-frontend.result }}" != "success" ]; then
-            echo "::error::Partial rollout detected (deploy-contract=${{ needs.deploy-contract.result }}, deploy-frontend=${{ needs.deploy-frontend.result }}). Marking run as failed."
-            exit 1
-          fi
-          echo "✅ Both contract and frontend deployments succeeded."

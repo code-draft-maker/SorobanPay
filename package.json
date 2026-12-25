@@ -11,7 +11,7 @@
     "db:seed-and-reset": "bash scripts/seed-and-reset.sh"
   },
   "devDependencies": {
-    "@stellar/stellar-sdk": "^17.4.0",
+    "@stellar/stellar-sdk": "^17.2.1",
     "ts-node": "^10.9.2",
     "typescript": "^7.0.2"
   },

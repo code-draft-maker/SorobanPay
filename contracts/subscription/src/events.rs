@@ -93,9 +93,33 @@ pub const EVENT_SCHEMA_VERSION: u32 = 1;
 #[contracttype]
 pub struct ExecutedEventData {
     /// Token units transferred in this payment (matches `SubscriptionData::amount`).
-    pub amount:       i128,
+    pub amount: i128,
     /// Unix timestamp of the next payment window (advanced by `interval` after this payment).
     pub next_payment: u64,
+}
+
+/// Additive, explicitly versioned payload for subscriber term changes.
+#[contracttype]
+pub struct SubscriptionTermsChangedEventData {
+    pub schema_version: u32,
+    pub old_amount: i128,
+    pub old_interval: u64,
+    pub new_amount: i128,
+    pub new_interval: u64,
+}
+
+/// Publish the versioned v2 terms-change event while retaining the legacy `updated` event.
+pub fn emit_terms_changed_v2(
+    env: &Env, subscriber: &Address, merchant: &Address, token: &Address,
+    old_amount: i128, old_interval: u64, new_amount: i128, new_interval: u64,
+) {
+    env.events().publish(
+        (Symbol::new(env, "terms_changed_v2"), subscriber.clone(), merchant.clone(), token.clone()),
+        SubscriptionTermsChangedEventData {
+            schema_version: EVENT_SCHEMA_VERSION,
+            old_amount, old_interval, new_amount, new_interval,
+        },
+    );
 }
 
 /// Emit the `contract_deployed` event to signal contract availability and version to off-chain services.
@@ -117,7 +141,13 @@ pub fn emit_contract_deployed(env: &Env, version: &str) {
 /// Data:    amount (i128)
 ///
 /// Schema version: 1 (stable in v1.x.x — topic structure and data type are locked)
-pub fn emit_subscribe(env: &Env, subscriber: &Address, merchant: &Address, token: &Address, amount: i128) {
+pub fn emit_subscribe(
+    env: &Env,
+    subscriber: &Address,
+    merchant: &Address,
+    token: &Address,
+    amount: i128,
+) {
     env.events().publish(
         (
             Symbol::new(env, "subscribe"),
@@ -162,7 +192,12 @@ pub fn emit_updated(
 ///
 /// Topics:  (symbol("payment_transfer_success"), subscriber, merchant)
 /// Data:    amount (i128)
-pub fn emit_payment_transfer_success(env: &Env, subscriber: &Address, merchant: &Address, amount: i128) {
+pub fn emit_payment_transfer_success(
+    env: &Env,
+    subscriber: &Address,
+    merchant: &Address,
+    amount: i128,
+) {
     env.events().publish(
         (
             Symbol::new(env, "payment_transfer_success"),
@@ -182,7 +217,13 @@ pub fn emit_payment_transfer_success(env: &Env, subscriber: &Address, merchant: 
 /// Data:    (amount: i128, overdue_since: u64)
 ///
 /// Schema version: 1 (stable in v1.x.x — topic structure and data type are locked)
-pub fn emit_payment_transfer_failure(env: &Env, subscriber: &Address, merchant: &Address, amount: i128, overdue_since: u64) {
+pub fn emit_payment_transfer_failure(
+    env: &Env,
+    subscriber: &Address,
+    merchant: &Address,
+    amount: i128,
+    overdue_since: u64,
+) {
     env.events().publish(
         (
             Symbol::new(env, "payment_transfer_failure"),
@@ -204,7 +245,14 @@ pub fn emit_payment_transfer_failure(env: &Env, subscriber: &Address, merchant: 
 /// payment events deterministically (#1354).
 ///
 /// Schema version: 1 (stable in v1.x.x — topic structure and data type are locked)
-pub fn emit_executed(env: &Env, subscriber: &Address, merchant: &Address, token: &Address, amount: i128, nonce: u32) {
+pub fn emit_executed(
+    env: &Env,
+    subscriber: &Address,
+    merchant: &Address,
+    token: &Address,
+    amount: i128,
+    nonce: u32,
+) {
     env.events().publish(
         (
             Symbol::new(env, "executed"),
@@ -216,11 +264,55 @@ pub fn emit_executed(env: &Env, subscriber: &Address, merchant: &Address, token:
     );
 }
 
+/// Emit `payment_with_id` when payment settles with an explicit deduplication identifier (#1610).
+pub fn emit_payment_executed_with_id(
+    env: &Env,
+    subscriber: &Address,
+    merchant: &Address,
+    token: &Address,
+    amount: i128,
+    execution_id: &BytesN<32>,
+) {
+    env.events().publish(
+        (
+            Symbol::new(env, "payment_with_id"),
+            subscriber.clone(),
+            merchant.clone(),
+            token.clone(),
+        ),
+        (amount, execution_id.clone()),
+    );
+}
+
+/// Emit `dedup_cleaned` when an expired deduplication record is removed (#1610).
+pub fn emit_execution_record_cleaned(
+    env: &Env,
+    subscriber: &Address,
+    merchant: &Address,
+    execution_id: &BytesN<32>,
+) {
+    env.events().publish(
+        (
+            Symbol::new(env, "dedup_cleaned"),
+            subscriber.clone(),
+            merchant.clone(),
+        ),
+        execution_id.clone(),
+    );
+}
+
 /// Emit the `expired` event after a subscription expires.
 ///
 /// Topics: `(expired, subscriber, merchant)`. The event has no data payload.
 pub fn emit_expired(env: &Env, subscriber: &Address, merchant: &Address) {
-    env.events().publish((Symbol::new(env, "expired"), subscriber.clone(), merchant.clone()), ());
+    env.events().publish(
+        (
+            Symbol::new(env, "expired"),
+            subscriber.clone(),
+            merchant.clone(),
+        ),
+        (),
+    );
 }
 
 /// Emit the `updated` event after a subscription has been updated in-place.
@@ -319,37 +411,72 @@ pub fn emit_batch_execute_initiated(env: &Env, merchant: &Address, batch_size: u
     );
 }
 
-/// Emit the `contract_migrated` event after a schema migration completes successfully.
-///
-/// Topics:  (symbol("contract_migrated"), admin)
-/// Data:    new schema version (u32 as i128)
-pub fn emit_contract_migrated(env: &Env, admin: &Address, new_version: u32) {
+/// Emit the `transfer_proposed` event when a subscription transfer is proposed.
+/// Topics: (symbol("transfer_proposed"), subscriber, from_merchant, to_merchant)
+/// Data: expires_at (u64 as i128)
+pub fn emit_transfer_proposed(env: &Env, subscriber: &Address, from_merchant: &Address, to_merchant: &Address, expires_at: u64) {
     env.events().publish(
         (
-            Symbol::new(env, "contract_migrated"),
-            admin.clone(),
+            Symbol::new(env, "transfer_proposed"),
+            subscriber.clone(),
+            from_merchant.clone(),
+            to_merchant.clone(),
         ),
-        new_version as i128,
+        expires_at as i128,
     );
 }
 
-/// Emit the `subscription_transferred` event after a subscription has been atomically
-/// moved from one merchant address to another.
+/// Emit the `transfer_accepted` event when a subscription transfer is accepted.
+/// Topics: (symbol("transfer_accepted"), subscriber, from_merchant, to_merchant)
+/// Data: () empty
+pub fn emit_transfer_accepted(env: &Env, subscriber: &Address, from_merchant: &Address, to_merchant: &Address) {
+    env.events().publish(
+        (
+            Symbol::new(env, "transfer_accepted"),
+            subscriber.clone(),
+            from_merchant.clone(),
+            to_merchant.clone(),
+        ),
+        (),
+    );
+}
+
+/// Emit the `transfer_proposed` event when a subscription transfer proposal is created.
 ///
-/// Topics:  (symbol("subscription_transferred"), subscriber, old_merchant, new_merchant)
-/// Data:    ()
-pub fn emit_subscription_transferred(
+/// Topics: (symbol("transfer_proposed"), subscriber, old_merchant, new_merchant)
+/// Data:   expires_at (u64)
+pub fn emit_transfer_proposed(
     env: &Env,
     subscriber: &Address,
     old_merchant: &Address,
     new_merchant: &Address,
+    expires_at: u64,
 ) {
     env.events().publish(
         (
-            Symbol::new(env, "subscription_transferred"),
+            Symbol::new(env, "transfer_proposed"),
             subscriber.clone(),
             old_merchant.clone(),
             new_merchant.clone(),
+        ),
+        expires_at,
+    );
+}
+
+/// Emit the `transfer_proposal_cancelled` event when a transfer proposal is cancelled.
+///
+/// Topics: (symbol("transfer_proposal_cancelled"), subscriber, old_merchant)
+/// Data:   ()
+pub fn emit_transfer_proposal_cancelled(
+    env: &Env,
+    subscriber: &Address,
+    old_merchant: &Address,
+) {
+    env.events().publish(
+        (
+            Symbol::new(env, "transfer_proposal_cancelled"),
+            subscriber.clone(),
+            old_merchant.clone(),
         ),
         (),
     );
@@ -466,55 +593,49 @@ pub fn emit_insufficient_allowance(
     );
 }
 
-// ─── Subscription Schedule Change & Terms Events (#1604, #1603) ──────────────
+// ─── Two-Step Admin Ownership Transfer Events (#1602) ─────────────────────────
 
-pub fn emit_schedule_change_requested(
+pub fn emit_propose_admin(
     env: &Env,
-    subscriber: &Address,
-    merchant: &Address,
-    new_amount: i128,
-    new_interval: u64,
-    effective_time: u64,
+    current_admin: &Address,
+    proposed_admin: &Address,
 ) {
     env.events().publish(
         (
-            Symbol::new(env, "schedule_change_req"),
-            subscriber.clone(),
-            merchant.clone(),
+            Symbol::new(env, "admin_propose"),
+            current_admin.clone(),
+            proposed_admin.clone(),
         ),
-        (new_amount, new_interval, effective_time),
+        (),
     );
 }
 
-pub fn emit_schedule_change_applied(
+pub fn emit_accept_admin(
     env: &Env,
-    subscriber: &Address,
-    merchant: &Address,
-    applied_amount: i128,
-    applied_interval: u64,
+    old_admin: &Address,
+    new_admin: &Address,
 ) {
     env.events().publish(
         (
-            Symbol::new(env, "schedule_change_app"),
-            subscriber.clone(),
-            merchant.clone(),
+            Symbol::new(env, "admin_accept"),
+            old_admin.clone(),
+            new_admin.clone(),
         ),
-        (applied_amount, applied_interval),
+        (),
     );
 }
 
-pub fn emit_terms_digest_stored(
+pub fn emit_cancel_admin_transfer(
     env: &Env,
-    subscriber: &Address,
-    merchant: &Address,
-    terms_hash: &BytesN<32>,
+    current_admin: &Address,
+    cancelled_admin: &Address,
 ) {
     env.events().publish(
         (
-            Symbol::new(env, "terms_digest_stored"),
-            subscriber.clone(),
-            merchant.clone(),
+            Symbol::new(env, "admin_cancel"),
+            current_admin.clone(),
+            cancelled_admin.clone(),
         ),
-        terms_hash.clone(),
+        (),
     );
 }

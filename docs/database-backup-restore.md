@@ -50,3 +50,9 @@ Run the unit/integration test suite (uses mocked `pg_dump`, `psql`, and `curl`):
 ```bash
 bash tests/db-backup-restore.test.sh
 ```
+
+## PostgreSQL Minor-Version Upgrade Validation
+
+- **Validation Script** ([scripts/db-upgrade-validation.sh](../scripts/db-upgrade-validation.sh)): Validates supported PostgreSQL minor-version upgrade paths (`SOURCE_PG_VERSION` -> `TARGET_PG_VERSION`), blocks execution against production URLs, dumps a representative snapshot from an isolated source database, restores into an isolated target instance, verifies extensions and required tables, and writes `pg-upgrade-validation.log` plus `pg-upgrade-validation-report.json` with duration metrics.
+- **Scheduled & Release Automation** ([.github/workflows/db-upgrade-validation.yml](../.github/workflows/db-upgrade-validation.yml)): Runs weekly on Sundays at `04:00 UTC`, on published releases, and via `workflow_dispatch` against isolated PostgreSQL service containers, uploading logs and the JSON report as workflow artifacts.
+- **Automated Coverage** ([tests/db-upgrade-validation.test.sh](../tests/db-upgrade-validation.test.sh)): Covers valid minor-version upgrades, same-version boundary, major-version jump rejection, downgrade rejection, production URL guardrails, and invalid version formats.

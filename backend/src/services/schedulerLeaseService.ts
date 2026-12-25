@@ -3,8 +3,16 @@
  *
  * Distributed lease coordination for the PaymentScheduler.
  *
- * Prevents overlapping scheduler executions across multiple worker instances.
- * Supports worker failure recovery via bounded TTL and automated expiry (#1643).
+ * Prevents overlapping scheduler executions across multiple worker instances (#1587).
+ * Ensures that if a scheduler tick is taking longer than the tick interval or if
+ * multiple worker processes are running, only one worker can execute payment batches
+ * at any given time.
+ *
+ * Responsibilities:
+ *   - Acquire lease with bounded TTL (fail-closed if lease is currently held).
+ *   - Support explicit lease renewal for long-running batches.
+ *   - Safe lease release with ownership token validation (avoids releasing an expired lease held by another).
+ *   - Automatic recovery after lease TTL expires.
  */
 
 import { randomUUID } from 'crypto';
@@ -28,7 +36,8 @@ export interface AcquireLeaseResult {
   reason?: string;
 }
 
-export class InMemoryLeaseStore {
+// In-memory fallback lease registry for single-process environments or tests
+class InMemoryLeaseStore {
   private leases = new Map<string, SchedulerLease>();
 
   acquire(leaseName: string, holderId: string, token: string, ttlMs: number): boolean {
@@ -37,6 +46,7 @@ export class InMemoryLeaseStore {
 
     if (existing && existing.expiresAt > now) {
       if (existing.holderId === holderId && existing.token === token) {
+        // Renewal
         existing.expiresAt = now + ttlMs;
         existing.ttlMs = ttlMs;
         return true;
@@ -44,6 +54,7 @@ export class InMemoryLeaseStore {
       return false;
     }
 
+    // Unheld or expired
     this.leases.set(leaseName, {
       leaseName,
       holderId,
@@ -100,13 +111,14 @@ export const inMemoryLeaseStore = new InMemoryLeaseStore();
 
 export class SchedulerLeaseService {
   private useRedis: boolean;
-  public store: InMemoryLeaseStore;
 
-  constructor(options?: { useRedis?: boolean; store?: InMemoryLeaseStore }) {
-    this.useRedis = options?.useRedis ?? false;
-    this.store = options?.store ?? inMemoryLeaseStore;
+  constructor(options?: { useRedis?: boolean }) {
+    this.useRedis = options?.useRedis ?? true;
   }
 
+  /**
+   * Acquire a distributed lease for the scheduler.
+   */
   async acquireLease(
     leaseName: string,
     holderId: string = randomUUID(),
@@ -136,7 +148,8 @@ export class SchedulerLeaseService {
       }
     }
 
-    const ok = this.store.acquire(leaseName, holderId, token, ttlMs);
+    // In-memory fallback
+    const ok = inMemoryLeaseStore.acquire(leaseName, holderId, token, ttlMs);
     if (ok) {
       logger.info({ event: 'scheduler.lease_acquired_memory', leaseName, holderId });
       return {
@@ -147,7 +160,15 @@ export class SchedulerLeaseService {
       };
     }
 
-    const currentLease = this.store.get(leaseName);
+    const currentLease = inMemoryLeaseStore.get(leaseName);
+    logger.warn({
+      event: 'scheduler.lease_busy',
+      leaseName,
+      attemptedHolder: holderId,
+      currentHolder: currentLease?.holderId,
+      expiresAt: currentLease?.expiresAt,
+    });
+
     return {
       acquired: false,
       holderId: currentLease?.holderId,
@@ -156,15 +177,25 @@ export class SchedulerLeaseService {
     };
   }
 
+  /**
+   * Renew an existing lease to keep it alive during prolonged batch processing.
+   */
   async renewLease(
     leaseName: string,
     holderId: string,
     token: string,
     ttlMs: number = 60_000,
   ): Promise<boolean> {
-    return this.store.renew(leaseName, holderId, token, ttlMs);
+    const ok = inMemoryLeaseStore.renew(leaseName, holderId, token, ttlMs);
+    if (ok) {
+      logger.debug({ event: 'scheduler.lease_renewed', leaseName, holderId });
+    }
+    return ok;
   }
 
+  /**
+   * Release a previously acquired lease.
+   */
   async releaseLease(leaseName: string, token: string): Promise<boolean> {
     if (this.useRedis) {
       try {
@@ -173,7 +204,37 @@ export class SchedulerLeaseService {
         // Fall through
       }
     }
-    return this.store.release(leaseName, token);
+    const released = inMemoryLeaseStore.release(leaseName, token);
+    logger.info({ event: 'scheduler.lease_released', leaseName, released });
+    return released;
+  }
+
+  /**
+   * Execute an operation guarded by a distributed lease.
+   * If another execution holds the lease, skips execution cleanly.
+   */
+  async withLease<T>(
+    leaseName: string,
+    holderId: string,
+    operation: () => Promise<T>,
+    options?: { ttlMs?: number },
+  ): Promise<{ executed: boolean; result?: T; reason?: string }> {
+    const ttlMs = options?.ttlMs ?? 60_000;
+    const lease = await this.acquireLease(leaseName, holderId, ttlMs);
+
+    if (!lease.acquired || !lease.token) {
+      return {
+        executed: false,
+        reason: lease.reason ?? 'Lease busy',
+      };
+    }
+
+    try {
+      const result = await operation();
+      return { executed: true, result };
+    } finally {
+      await this.releaseLease(leaseName, lease.token);
+    }
   }
 }
 

@@ -147,6 +147,8 @@ The GraphQL schema follows the same compatibility rules as the REST API.
 
 Database migrations are applied with `npx prisma migrate deploy` (never auto-applied on startup in production).
 
+> For the comprehensive compatibility matrix, expand-and-contract rollout phases, and release checklists, see [docs/database-migrations.md](./database-migrations.md).
+
 #### Rules for migration authoring
 
 | Rule | Rationale |
@@ -326,6 +328,7 @@ Copy this block into `CHANGELOG.md` immediately above `## [Unreleased]`:
 - [ ] Version constants updated:
   - `contracts/subscription/src/storage.rs` — `CONTRACT_VERSION`, `VERSION_MAJOR/MINOR/PATCH`
   - `frontend/package.json` — `"version"` field
+- [ ] **Compatibility matrix updated** (`docs/compatibility-matrix.md` & `backend/src/services/compatibilityService.ts`): record new component versions, minimum compatible dependencies, breaking changes, and sunset dates to prevent stale entries.
 - [ ] `make build` passes cleanly.
 - [ ] `make test` passes — all tests green.
 - [ ] `cd frontend && npm run type-check` passes.
@@ -384,15 +387,23 @@ git push origin main --follow-tags
 
 ### Smart contract releases
 
-Because Soroban contracts are immutable after deployment, any contract change requires a **new contract address**. Subscribers and merchants must be migrated to the new address — there is no in-place upgrade path. Before releasing a contract change:
+Because Soroban contracts require coordinated review when upgrading or redeploying, operators and reviewers must follow the [Contract Upgrade Approval and Verification Checklist](./contract-upgrade-approval-and-verification-checklist.md). This checklist covers:
 
-1. Document the migration path in `docs/versioning.md`.
-2. Plan a migration window: old contract remains accessible while subscribers re-subscribe.
-3. Bump `VERSION_MAJOR` for breaking changes (entry point signature changes, event schema changes, error code reassignments).
-4. Bump `VERSION_MINOR` for new entry points or new events.
-5. Bump `VERSION_PATCH` for internal fixes that do not affect the ABI.
+1. **Build & Artifact Identity**: Deterministic Wasm build, optimization, and SHA-256 digest computation.
+2. **Review Gates**: Storage layout backwards compatibility (`Option<T>` for new fields), authorization invariance, event schema stability, and rollback readiness.
+3. **Deployment Execution**: Installing Wasm on-chain and invoking `migrate(admin)`.
+4. **Post-Deployment Verification**: Cryptographic Wasm hash verification via Soroban RPC, verifying `contract_migrated` event emission, and smoke read checks (`get_config()`).
 
-See [docs/versioning.md](versioning.md) for the full versioning and upgrade strategy.
+Before releasing a contract change:
+1. Follow the [Contract Upgrade Approval and Verification Checklist](./contract-upgrade-approval-and-verification-checklist.md).
+2. Execute upgrade regression tests: `cargo test --manifest-path contracts/subscription/Cargo.toml --features upgrade-test -- upgrade`.
+3. Document the migration path in `docs/versioning.md`.
+4. Plan a migration window: old contract remains accessible while subscribers re-subscribe.
+5. Bump `VERSION_MAJOR` for breaking changes (entry point signature changes, event schema changes, error code reassignments).
+6. Bump `VERSION_MINOR` for new entry points or new events.
+7. Bump `VERSION_PATCH` for internal fixes that do not affect the ABI.
+
+See [docs/versioning.md](versioning.md) and [docs/contract-upgrade-approval-and-verification-checklist.md](./contract-upgrade-approval-and-verification-checklist.md) for the full versioning and upgrade strategy.
 
 ### Frontend releases
 
@@ -412,11 +423,17 @@ Changes to `deploy/deploy.sh` or CI workflows are released as `PATCH` or `MINOR`
 - [ ] Mark any issues resolved by this release as closed with the release tag.
 - [ ] Review and triage any issues opened since the last release.
 
-## Immutable Digest Retention & Rollback
 
-All promoted release artifacts are tracked by immutable `sha256:<64-hex-chars>` digest rather than mutable image tags:
+## Reproducible Build Metadata & Comparison
 
-- **Checkpoint creation**: `bash deploy/rollback.sh --create-checkpoint <contract_id> <image_tag> <image_digest> [source_revision]` validates the `sha256:` digest and retains `previous_digest` from the prior validated checkpoint.
-- **Deployment recording**: `bash deploy/rollback.sh --record-deployment <environment> <image_digest> <source_revision> [release_notes_file]` updates `deploy/deployments.json` with `current_digest`, `previous_digest`, `source_revision`, and `updated_at`, and optionally appends the deployed digest and source revision to release notes.
-- **Status inspection**: `bash deploy/rollback.sh --status <environment>` prints the current digest, previous known-good digest, and source revision.
-- **Digest-verified rollback**: `bash deploy/rollback.sh --rollback [checkpoint_file]` validates the immutable digest before rolling back Kubernetes deployments (`<image>@<digest>`), failing if no validated digest is present.
+Each release build in `.github/workflows/promotion-pipeline.yml` records non-secret provenance metadata in `artifact-manifest.json`:
+
+- `git_sha` and `build_workflow`: exact source revision and workflow reference.
+- `toolchain`: `rustc`, `cargo`, `node`, and `npm` versions used for the build.
+- `build_inputs`: `source_date_epoch` (commit timestamp) and SHA-256 digests of `contracts/Cargo.lock`, `frontend/package-lock.json`, and `backend/package-lock.json`.
+
+To verify that two builds of the same revision produced equivalent metadata and inputs without exposing secrets or environment variables, run:
+
+```bash
+bash scripts/compare-build-manifests.sh path/to/artifact-manifest-a.json path/to/artifact-manifest-b.json
+```

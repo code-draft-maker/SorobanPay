@@ -47,7 +47,7 @@ The primary UI component. Responsibilities:
 - Guards on `CONTRACT_ID` — renders a `ContractConfigError` card with setup instructions if the env variable is missing.
 - Polls the RPC endpoint on mount and shows a `NetworkBadge` (reachable / unreachable / checking).
 - Owns all form state (`merchantAddress`, `tokenAddress`, `amount`, `interval`) and validation errors.
-- On submit: validates fields via `validateSubscriptionForm`; if invalid, focuses `SubscriptionFormErrorSummary` (`role="alert"`, `tabIndex={-1}`) with anchor links to each invalid field (`#merchantAddress`, `#tokenAddress`, `#amount`, `#interval`) while keeping inline descriptions synchronized without duplicate `role="alert"` announcements; otherwise opens a `ConfirmModal`, then calls `buildAndSubmitSubscribe`.
+- On submit: validates fields via `validateSubscriptionForm`, opens a `ConfirmModal`, then calls `buildAndSubmitSubscribe`.
 - Shows a `ProgressBar` while the transaction is in-flight, a `SuccessCard` on confirmation, and an inline error block on failure.
 
 ### `frontend/src/lib/transaction_builder.ts`
@@ -144,3 +144,7 @@ make build TARGET_TRIPLE=x86_64-unknown-linux-gnu PROFILE=debug   # native debug
 | Change how transactions are built or signed | `frontend/src/lib/transaction_builder.ts` |
 | Deploy to mainnet | `STELLAR_NETWORK=mainnet STELLAR_IDENTITY=<id> bash deploy/deploy.sh` |
 | Add a new Makefile target | Add a `.PHONY` entry and recipe to `Makefile` |
+
+### Subscription Collection Date Preview
+
+`SubscriptionSummary` (`frontend/src/components/SubscriptionSummary.tsx`) previews the next scheduled collection date in the user's selected local time zone alongside the on-chain interval semantics. It delegates formatting, IANA time zone resolution, and daylight-saving time (DST) boundary handling to `ScheduleTime` and `formatScheduleTime` (`frontend/src/lib/schedule_time.ts`), while keeping the contract's duration-based interval as the source of truth.

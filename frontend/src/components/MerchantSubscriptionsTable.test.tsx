@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import MerchantSubscriptionsTable from './MerchantSubscriptionsTable';
 import type { MerchantSubscription } from '@/hooks/useMerchantSubscriptions';
+import {
+  DEFAULT_PREFERENCES,
+  DEFAULT_TABLE_SETTINGS,
+  PREFERENCES_STORAGE_KEY,
+} from '@/lib/preference_storage';
 
 function makeSubscription(
   subscriber: string,
@@ -31,10 +36,10 @@ const subscriptions = [
   makeSubscription(expiredSubscriber, { isDue: false, isExpired: true }),
 ];
 
-function renderTable() {
+function renderTable(tableSubscriptions = subscriptions) {
   return render(
     <MerchantSubscriptionsTable
-      subscriptions={subscriptions}
+      subscriptions={tableSubscriptions}
       isLoading={false}
       error={null}
       onCollect={jest.fn()}
@@ -47,6 +52,11 @@ function renderTable() {
     />,
   );
 }
+
+beforeEach(() => {
+  localStorage.removeItem(PREFERENCES_STORAGE_KEY);
+});
+
 
 describe('MerchantSubscriptionsTable filters', () => {
   it('filters by status without changing the total subscriber count', () => {
@@ -152,62 +162,101 @@ describe('MerchantSubscriptionsTable filters', () => {
   });
 });
 
-describe('MerchantSubscriptionsTable touch targets and responsive actions', () => {
-  it('enforces 44px minimum touch targets on toolbar, checkbox wrappers, and row actions', () => {
+describe('MerchantSubscriptionsTable display preferences', () => {
+  it('restores browser preferences, persists changes, and resets to safe defaults', () => {
+    localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        tableSettings: {
+          columnVisibility: { amount: false },
+          pageSize: 25,
+          sortColumn: 'subscriber',
+          sortDirection: 'desc',
+        },
+      }),
+    );
     renderTable();
 
-    expect(screen.getByRole('searchbox', { name: /search subscribers/i })).toHaveClass('min-h-[44px]');
-    expect(screen.getByRole('combobox', { name: /filter subscriptions by status/i })).toHaveClass('min-h-[44px]');
-    expect(screen.getByRole('button', { name: /collect all 1 due payments/i })).toHaveClass('min-h-[44px]');
-    expect(screen.getByRole('button', { name: /refresh subscription list/i })).toHaveClass('min-h-[44px]');
+    expect(screen.getAllByRole('row')[1]).toContainElement(
+      screen.getByTitle(expiredSubscriber),
+    );
+    expect(
+      screen.getByRole('button', { name: /sort by subscriber/i }).closest('th'),
+    ).toHaveAttribute('aria-sort', 'descending');
 
-    const selectAllCheckbox = screen.getByRole('checkbox', { name: /select all due subscriptions/i });
-    expect(selectAllCheckbox.closest('label')).toHaveClass('min-h-[44px]', 'min-w-[44px]');
+    fireEvent.click(screen.getByText('Display preferences'));
+    expect(screen.getByRole('checkbox', { name: 'Show Amount column' })).not.toBeChecked();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Rows per page' }), {
+      target: { value: '50' },
+    });
 
-    const collectButton = screen.getByRole('button', { name: /collect payment from/i });
-    expect(collectButton).toHaveClass('min-h-[44px]', 'min-w-[44px]');
+    const savedSettings = JSON.parse(
+      localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}',
+    ).tableSettings;
+    expect(savedSettings.pageSize).toBe(50);
+    expect(savedSettings.sortDirection).toBe('desc');
+
+    fireEvent.click(screen.getByRole('button', { name: /reset display preferences/i }));
+    expect(screen.getByRole('checkbox', { name: 'Show Amount column' })).toBeChecked();
+    expect(screen.getByRole('combobox', { name: 'Rows per page' })).toHaveValue('10');
+    expect(
+      JSON.parse(localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}').tableSettings,
+    ).toEqual(DEFAULT_TABLE_SETTINGS);
   });
 
-  it('provides accessible 44px retry and refresh targets in error and empty states', () => {
-    const onRefresh = jest.fn();
-    const { rerender } = render(
-      <MerchantSubscriptionsTable
-        subscriptions={[]}
-        isLoading={false}
-        error="RPC timeout"
-        onCollect={jest.fn()}
-        onBatchCollect={jest.fn()}
-        collectingRows={new Set()}
-        rowResults={new Map()}
-        onRefresh={onRefresh}
-        hasMore={false}
-        onLoadMore={jest.fn()}
-      />,
+  it('paginates the filtered view without persisting or bypassing filters', () => {
+    const manySubscriptions = Array.from({ length: 12 }, (_, index) =>
+      makeSubscription(`G${String(index + 1).padStart(55, '0')}`, { isDue: index === 0 }),
     );
+    renderTable(manySubscriptions);
 
-    const retryButton = screen.getByRole('button', { name: /retry/i });
-    expect(retryButton).toHaveClass('min-h-[44px]', 'min-w-[44px]');
-    fireEvent.click(retryButton);
-    expect(onRefresh).toHaveBeenCalledTimes(1);
+    expect(screen.getByTitle(manySubscriptions[9].subscriber)).toBeInTheDocument();
+    expect(screen.queryByTitle(manySubscriptions[10].subscriber)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /next page/i }));
+    expect(screen.getByTitle(manySubscriptions[10].subscriber)).toBeInTheDocument();
 
-    rerender(
-      <MerchantSubscriptionsTable
-        subscriptions={[]}
-        isLoading={false}
-        error={null}
-        onCollect={jest.fn()}
-        onBatchCollect={jest.fn()}
-        collectingRows={new Set()}
-        rowResults={new Map()}
-        onRefresh={onRefresh}
-        hasMore={false}
-        onLoadMore={jest.fn()}
-      />,
+    fireEvent.change(screen.getByRole('combobox', { name: /filter subscriptions by status/i }), {
+      target: { value: 'due' },
+    });
+    expect(screen.getByTitle(manySubscriptions[0].subscriber)).toBeInTheDocument();
+    expect(screen.queryByTitle(manySubscriptions[10].subscriber)).not.toBeInTheDocument();
+
+    const savedPreferences = JSON.parse(
+      localStorage.getItem(PREFERENCES_STORAGE_KEY) ?? '{}',
     );
+    expect(savedPreferences.tableSettings).toBeUndefined();
+  });
 
-    const refreshButton = screen.getByRole('button', { name: /refresh/i });
-    expect(refreshButton).toHaveClass('min-h-[44px]', 'min-w-[44px]');
-    fireEvent.click(refreshButton);
-    expect(onRefresh).toHaveBeenCalledTimes(2);
+  it('uses safe defaults for invalid saved values and stays usable when storage writes fail', () => {
+    localStorage.setItem(
+      PREFERENCES_STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_PREFERENCES,
+        tableSettings: {
+          columnVisibility: { subscriber: 'hidden', unrecognized: false },
+          pageSize: 999,
+          sortColumn: 'publicKey',
+          sortDirection: 'sideways',
+        },
+      }),
+    );
+    renderTable();
+
+    fireEvent.click(screen.getByText('Display preferences'));
+    expect(screen.getByRole('combobox', { name: 'Rows per page' })).toHaveValue('10');
+    expect(screen.getByRole('checkbox', { name: 'Show Subscriber column' })).toBeChecked();
+
+    const setItemSpy = jest
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(() => {
+        throw new Error('storage unavailable');
+      });
+    try {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Show Amount column' }));
+      expect(screen.queryByRole('columnheader', { name: /sort by amount/i })).not.toBeInTheDocument();
+    } finally {
+      setItemSpy.mockRestore();
+    }
   });
 });

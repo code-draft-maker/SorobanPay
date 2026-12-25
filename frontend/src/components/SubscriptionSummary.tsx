@@ -12,6 +12,8 @@
  */
 
 import { AddressDisplay } from "@/components/AddressDisplay";
+import { ScheduleTime } from "@/components/ScheduleTime";
+import { formatScheduleTime } from "@/lib/schedule_time";
 
 export interface SubscriptionSummaryProps {
   merchantAddress: string;
@@ -20,14 +22,12 @@ export interface SubscriptionSummaryProps {
   interval: string;
   isValid: boolean;
   getLabel?: (address: string) => string | null;
-  /** True when displaying cached summary data while refresh failed (Issue #1581) */
-  isStale?: boolean;
-  /** Timestamp (ms) when data was last updated */
-  lastUpdated?: number | null;
-  /** Error message from recent refresh attempt */
-  refreshError?: string | null;
-  /** Optional callback to retry data refresh */
-  onRefresh?: () => void;
+  /** Optional IANA time zone for previewing the first collection date */
+  timeZone?: string;
+  /** Optional BCP 47 locale tag for formatting */
+  locale?: string;
+  /** Optional reference timestamp (Unix seconds, ISO string, or Date) for deterministic previews */
+  referenceTimestamp?: number | string | Date;
 }
 
 /**
@@ -41,66 +41,49 @@ export function SubscriptionSummary({
   interval,
   isValid,
   getLabel,
-  isStale = false,
-  lastUpdated,
-  refreshError,
-  onRefresh,
+  timeZone,
+  locale,
+  referenceTimestamp,
 }: SubscriptionSummaryProps) {
   if (!isValid || !merchantAddress || !tokenAddress || !amount || !interval) {
     return null;
   }
 
   // Calculate days for display
-  const days = Math.round(Number(interval) / 86400);
+  const intervalSeconds = Number(interval);
+  const days = Math.round(intervalSeconds / 86400);
   const dayLabel = days === 1 ? "day" : "days";
+
+  const baseDate =
+    referenceTimestamp === undefined
+      ? new Date()
+      : typeof referenceTimestamp === "number"
+        ? new Date(referenceTimestamp * 1000)
+        : new Date(referenceTimestamp);
+
+  const firstCollectionDate =
+    Number.isFinite(intervalSeconds) &&
+    intervalSeconds > 0 &&
+    !Number.isNaN(baseDate.getTime())
+      ? new Date(baseDate.getTime() + intervalSeconds * 1000)
+      : null;
+
+  const previewTime = firstCollectionDate
+    ? formatScheduleTime(firstCollectionDate, { timeZone, locale })
+    : null;
 
   return (
     <div
       role="region"
       aria-labelledby="summary-heading"
-      className={`mb-4 rounded-lg border p-4 space-y-3 transition-colors ${
-        isStale
-          ? "bg-amber-950/20 border-amber-600/50"
-          : "bg-blue-900/20 border-blue-600/40"
-      }`}
+      className="mb-4 rounded-lg bg-blue-900/20 border border-blue-600/40 p-4 space-y-3"
     >
-      <div className="flex items-center justify-between">
-        <h3
-          id="summary-heading"
-          className={`text-xs font-semibold uppercase tracking-widest ${
-            isStale ? "text-amber-300" : "text-blue-300"
-          }`}
-        >
-          Subscription Summary
-        </h3>
-
-        {/* Stale data indicator (Issue #1581) */}
-        {isStale && (
-          <div className="flex items-center gap-2">
-            <span
-              role="status"
-              className="inline-flex items-center gap-1 rounded bg-amber-900/60 border border-amber-500/60 px-2 py-0.5 text-xs font-medium text-amber-200"
-            >
-              <span aria-hidden="true">⚠️</span> Stale (cached)
-            </span>
-            {onRefresh && (
-              <button
-                type="button"
-                onClick={onRefresh}
-                className="text-xs text-amber-300 hover:text-amber-200 underline focus:outline-none"
-              >
-                Refresh
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-
-      {refreshError && isStale && (
-        <p className="text-xs text-amber-300/80">
-          Showing last known values. Network refresh failed: {refreshError}
-        </p>
-      )}
+      <h3
+        id="summary-heading"
+        className="text-xs font-semibold uppercase tracking-widest text-blue-300"
+      >
+        Subscription Summary
+      </h3>
 
       <div className="grid grid-cols-1 gap-3 text-sm">
         {/* Merchant */}
@@ -140,11 +123,27 @@ export function SubscriptionSummary({
         </div>
 
         {/* Info box */}
-        <div className="rounded-lg bg-gray-800/50 border border-gray-700/50 px-3 py-2.5 text-xs text-gray-300 space-y-1">
+        <div className="rounded-lg bg-gray-800/50 border border-gray-700/50 px-3 py-2.5 text-xs text-gray-300 space-y-1.5">
           <p className="text-blue-300 font-semibold">ℹ️ First payment collectible immediately after subscribing.</p>
           <p className="text-gray-400">
-            Subsequent payments are collectible every {days} {dayLabel}.
+            Subsequent payments are collectible every {days} {dayLabel} ({intervalSeconds.toLocaleString()} seconds).
           </p>
+          {previewTime && (
+            <div className="pt-1 border-t border-gray-700/60 space-y-0.5">
+              <p className="text-gray-300">
+                <span className="font-medium text-gray-200">Next scheduled collection: </span>
+                <ScheduleTime
+                  timestamp={firstCollectionDate}
+                  timeZone={timeZone}
+                  locale={locale}
+                  className="text-blue-200 font-medium"
+                />
+              </p>
+              <p className="text-gray-400">
+                Time zone: <span className="font-mono text-gray-300">{previewTime.timeZone}</span>
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </div>
