@@ -240,3 +240,33 @@ describe('verifyWebhookSignature — timing-safe comparison (#1420 TC-6)', () =>
     expect(verifyWebhookSignature(FIXTURE_PAYLOAD, lastByteFlipped, FIXTURE_SECRET)).toBe(false);
   });
 });
+
+// ─── 7. Receiver-side key rotation (dual-secret window) ──────────────────────
+
+describe('Receiver-side key rotation verification (#1819)', () => {
+  const OLD_SECRET = 'whsec_old_secret_1819';
+  const NEW_SECRET = 'whsec_new_secret_1819';
+
+  const verifyWithRotation = (body: string, sigHeader: string, secrets: string[]): boolean =>
+    secrets.some((secret) => verifyWebhookSignature(body, sigHeader, secret));
+
+  it('accepts a signature signed with the current secret', () => {
+    const sig = signPayload(FIXTURE_PAYLOAD, NEW_SECRET);
+    expect(verifyWithRotation(FIXTURE_PAYLOAD, sig, [NEW_SECRET, OLD_SECRET])).toBe(true);
+  });
+
+  it('accepts a signature signed with the previous secret during rotation', () => {
+    const sig = signPayload(FIXTURE_PAYLOAD, OLD_SECRET);
+    expect(verifyWithRotation(FIXTURE_PAYLOAD, sig, [NEW_SECRET, OLD_SECRET])).toBe(true);
+  });
+
+  it('rejects a signature signed with an unrelated secret', () => {
+    const sig = signPayload(FIXTURE_PAYLOAD, 'whsec_unknown_secret');
+    expect(verifyWithRotation(FIXTURE_PAYLOAD, sig, [NEW_SECRET, OLD_SECRET])).toBe(false);
+  });
+
+  it('rejects an empty or malformed signature header', () => {
+    expect(verifyWithRotation(FIXTURE_PAYLOAD, '', [NEW_SECRET, OLD_SECRET])).toBe(false);
+    expect(verifyWithRotation(FIXTURE_PAYLOAD, 'invalid', [NEW_SECRET, OLD_SECRET])).toBe(false);
+  });
+});

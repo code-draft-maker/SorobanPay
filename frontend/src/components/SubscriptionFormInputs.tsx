@@ -85,7 +85,9 @@ export function SubscriptionFormErrorSummary({
       <h2 id="form-error-summary-title" className="font-semibold">
         There is a problem
       </h2>
-      <p className="mt-1 text-sm">Review the following fields:</p>
+      <p className="mt-1 text-sm">
+        Please review {errorItems.length} {errorItems.length === 1 ? 'error' : 'errors'} below:
+      </p>
       <ul className="mt-2 list-disc pl-5 text-sm">
         {errorItems.map(({ id, label, message }) => (
           <li key={id}>

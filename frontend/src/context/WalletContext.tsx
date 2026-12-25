@@ -101,6 +101,27 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     }
   }, [publicKey, freighterInstalled]);
 
+  // Freighter does not reliably emit an account-change event in every browser.
+  // Poll the silent session API while connected; on a change, drop the old
+  // session and require the user to reconnect before any wallet action resumes.
+  useEffect(() => {
+    if (!publicKey) return;
+    let cancelled = false;
+    const checkAccount = async () => {
+      const currentKey = await restoreWalletSession();
+      if (cancelled || currentKey === publicKey) return;
+      sessionActionRef.current += 1;
+      clearCachedPublicKey();
+      setPublicKey(null);
+      setConnectError(currentKey
+        ? 'The connected wallet account changed. Review the new account and reconnect before continuing.'
+        : 'The connected wallet session ended. Reconnect before continuing.');
+      setSessionInvalid(true);
+    };
+    const timer = window.setInterval(() => { void checkAccount(); }, 2500);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [publicKey]);
+
   // Check Freighter availability and restore a cached session on mount
   // (Issues #110 and #1323).
   useEffect(() => {

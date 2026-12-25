@@ -1,5 +1,7 @@
 'use client';
 
+import { formatTtlWarning } from '@/lib/ttlWarning';
+
 /**
  * NotificationContext — in-app notification state (UX-119 / #454).
  *
@@ -48,8 +50,8 @@ function buildDemoNotifications(): Notification[] {
     {
       id: 'demo-3',
       type: 'ttl_warning',
-      title: 'Subscription expiring soon',
-      message: 'Your subscription storage entry expires in 7 days. Renew to keep it active.',
+      title: formatTtlWarning(7).title,
+      message: `${formatTtlWarning(7).message} ${formatTtlWarning(7).nextAction}`,
       timestamp: now - 1000 * 60 * 60 * 24, // 1 day ago
       read: true,
     },

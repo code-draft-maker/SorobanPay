@@ -32,8 +32,8 @@ jest.mock('@stellar/stellar-sdk', () => {
     BASE_FEE: '100',
     nativeToScVal: jest.fn().mockReturnValue({}),
     Address: jest.fn().mockReturnValue({ toScVal: jest.fn().mockReturnValue({}) }),
-    // scValToNative is called by checkAllowance to decode the i128 allowance
-    scValToNative: jest.fn().mockReturnValue(9999999n),
+    // The compatibility preflight decodes the on-chain schema version.
+    scValToNative: jest.fn().mockReturnValue(1),
     xdr: {},
     SorobanRpc: {
       Server: jest.fn().mockImplementation(() => ({
@@ -45,7 +45,7 @@ jest.mock('@stellar/stellar-sdk', () => {
       })),
       Api: {
         GetTransactionStatus: { SUCCESS: 'SUCCESS', FAILED: 'FAILED', NOT_FOUND },
-        // checkAllowance uses these type-guards to inspect the simulation result
+        // Schema compatibility preflight uses this type-guard.
         isSimulationError:   jest.fn().mockReturnValue(false),
         isSimulationSuccess: jest.fn().mockReturnValue(true),
       },
@@ -87,9 +87,7 @@ function callBuilder() {
 describe('buildAndSubmitSubscribe – prepareTransaction RPC failure', () => {
   beforeEach(() => {
     mockGetAccount.mockResolvedValue({ id: VALID_PARAMS.subscriber, sequence: '0' });
-    // simulateTransaction is called by checkAllowance for the pre-flight allowance
-    // check. Return a successful simulation so the check passes and the test can
-    // reach prepareTransaction.
+    // Return a successful schema simulation so the test can reach prepareTransaction.
     mockSimulateTransaction.mockResolvedValue({ result: { retval: {} } });
   });
 
@@ -130,8 +128,7 @@ describe('buildAndSubmitSubscribe – prepareTransaction RPC failure', () => {
 describe('buildAndSubmitSubscribe – sendTransaction RPC failure', () => {
   beforeEach(() => {
     mockGetAccount.mockResolvedValue({ id: VALID_PARAMS.subscriber, sequence: '0' });
-    // simulateTransaction is called by checkAllowance for the pre-flight allowance
-    // check. Return a successful simulation so the check passes.
+    // Return a successful schema simulation so the check passes.
     mockSimulateTransaction.mockResolvedValue({ result: { retval: {} } });
     mockPrepareTransaction.mockResolvedValue({ toXDR: () => 'PREPARED_XDR' });
   });

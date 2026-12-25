@@ -368,6 +368,29 @@ fn batch_protocol_fee_applied_per_subscriber() {
     );
 }
 
+/// Integer rounding may give the collector zero units, but it must never create
+/// or destroy units across zero, minimum, and maximum configured fee rates.
+#[test]
+fn protocol_fee_rounding_conserves_every_token_unit() {
+    for (amount, fee_bps) in [(1_i128, 0_u32), (1, 1), (199, 250), (10_000, 500)] {
+        let bt = BT::new();
+        let admin = Address::generate(&bt.env);
+        let collector = Address::generate(&bt.env);
+        bt.client.set_protocol_fee(&admin, &fee_bps, &collector);
+        let subscriber = bt.make_subscriber(amount * 2, amount, 86_400);
+        bt.advance(86_401);
+        let before = bt.balance_of(&subscriber);
+        let merchant_before = bt.balance_of(&bt.merchant);
+        let collector_before = bt.balance_of(&collector);
+        bt.client.execute_payment(&subscriber, &bt.merchant, &bt.token);
+        let merchant_delta = bt.balance_of(&bt.merchant) - merchant_before;
+        let collector_delta = bt.balance_of(&collector) - collector_before;
+        assert_eq!(merchant_delta + collector_delta, amount);
+        assert_eq!(before - bt.balance_of(&subscriber), amount);
+        assert_eq!(collector_delta, amount * fee_bps as i128 / 10_000);
+    }
+}
+
 // ─── Test 8: Payment nonce incremented per subscriber ────────────────────────
 
 /// After a successful batch payment, each paid subscriber's payment_nonce must

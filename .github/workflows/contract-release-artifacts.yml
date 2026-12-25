@@ -1,0 +1,69 @@
+name: Contract release artifacts
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-attach:
+    name: Build reproducible contract artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Install Rust stable with WASM target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Build locked contract release
+        run: >-
+          cargo build --locked
+          --manifest-path contracts/subscription/Cargo.toml
+          --target wasm32-unknown-unknown
+          --release
+
+      - name: Create release metadata and checksums
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          wasm='contracts/target/wasm32-unknown-unknown/release/soroban_subscription_contract.wasm'
+          test -s "$wasm"
+          SOURCE_COMMIT="$(git rev-parse HEAD)"
+          rustc --version --verbose > rustc-version.txt
+          cargo --version > cargo-version.txt
+          (cd "$(dirname "$wasm")" && sha256sum "$(basename "$wasm")") > SHA256SUMS
+          wasm_sha256="$(cut -d ' ' -f 1 SHA256SUMS)"
+          jq -n \
+            --arg source_commit "$SOURCE_COMMIT" \
+            --arg release_tag "$RELEASE_TAG" \
+            --arg rustc "$(cat rustc-version.txt)" \
+            --arg cargo "$(cat cargo-version.txt)" \
+            --arg target 'wasm32-unknown-unknown' \
+            --arg profile 'release' \
+            --arg wasm_path "$wasm" \
+            --arg wasm_sha256 "$wasm_sha256" \
+            --arg build_command 'cargo build --locked --manifest-path contracts/subscription/Cargo.toml --target wasm32-unknown-unknown --release' \
+            '{source_commit:$source_commit,release_tag:$release_tag,rustc:$rustc,cargo:$cargo,target:$target,profile:$profile,wasm_path:$wasm_path,wasm_sha256:$wasm_sha256,build_command:$build_command}' \
+            > contract-release-metadata.json
+          (cd "$(dirname "$wasm")" && sha256sum --check "$GITHUB_WORKSPACE/SHA256SUMS")
+
+      - name: Attach WASM, metadata, toolchain, and checksum to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: |
+            contracts/target/wasm32-unknown-unknown/release/soroban_subscription_contract.wasm
+            contract-release-metadata.json
+            rustc-version.txt
+            cargo-version.txt
+            SHA256SUMS
+          fail_on_unmatched_files: true
+          overwrite_files: true
