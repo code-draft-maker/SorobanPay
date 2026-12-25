@@ -466,3 +466,7 @@ SorobanPay uses [`next-intl`](https://next-intl-docs.vercel.app/) for internatio
 4. **Test**:
    Verify that the language selector in the header switches to your new language and that layout direction matches (LTR or RTL).
 
+
+## GitHub Actions Pinning
+
+All third-party GitHub Actions in `.github/workflows/*.yml` must be pinned to a full-length 40-character commit SHA with a trailing version comment (e.g., `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4`). Automated monthly updates are configured in `.github/dependabot.yml` (`github-actions` ecosystem).
