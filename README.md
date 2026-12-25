@@ -122,6 +122,8 @@ npm run dev
 
 Open http://localhost:3000 in a browser with the [Freighter extension](https://www.freighter.app) installed and set to **Testnet**.
 
+See [Environment Variable Ownership and Lifecycle Matrix](docs/environment-variables.md) for the full list of variables, owning services, visibility, safe examples, and rotation/restart behavior.
+
 ### 5. First-time onboarding
 
 1. Install and enable the Freighter wallet extension.
