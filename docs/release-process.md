@@ -422,3 +422,18 @@ Changes to `deploy/deploy.sh` or CI workflows are released as `PATCH` or `MINOR`
 - [ ] Post a release announcement to Discord / social channels if applicable.
 - [ ] Mark any issues resolved by this release as closed with the release tag.
 - [ ] Review and triage any issues opened since the last release.
+
+
+## Reproducible Build Metadata & Comparison
+
+Each release build in `.github/workflows/promotion-pipeline.yml` records non-secret provenance metadata in `artifact-manifest.json`:
+
+- `git_sha` and `build_workflow`: exact source revision and workflow reference.
+- `toolchain`: `rustc`, `cargo`, `node`, and `npm` versions used for the build.
+- `build_inputs`: `source_date_epoch` (commit timestamp) and SHA-256 digests of `contracts/Cargo.lock`, `frontend/package-lock.json`, and `backend/package-lock.json`.
+
+To verify that two builds of the same revision produced equivalent metadata and inputs without exposing secrets or environment variables, run:
+
+```bash
+bash scripts/compare-build-manifests.sh path/to/artifact-manifest-a.json path/to/artifact-manifest-b.json
+```
