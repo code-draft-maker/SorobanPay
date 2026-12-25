@@ -81,6 +81,11 @@ jobs:
     name: Deploy frontend to Vercel
     runs-on: ubuntu-latest
     needs: deploy-contract
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+      deployments: write
     steps:
       - uses: actions/checkout@v4
 
@@ -103,29 +108,38 @@ jobs:
           NEXT_PUBLIC_RPC_URL: https://soroban-testnet.stellar.org
           NEXT_PUBLIC_NETWORK_PASSPHRASE: "Test SDF Network ; September 2015"
 
+      - name: Deploy to Vercel (OIDC)
+        id: vercel-oidc-deploy
+        if: ${{ vars.VERCEL_OIDC_ENABLED == 'true' }}
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: |
+          PREVIEW_URL=$(npx --yes vercel deploy --prebuilt --yes --cwd frontend)
+          echo "preview-url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
+
       - name: Deploy to Vercel (preview)
         id: vercel-deploy
         uses: amondnet/vercel-action@v25
-        if: ${{ secrets.VERCEL_TOKEN != '' }}
+        if: ${{ vars.VERCEL_OIDC_ENABLED != 'true' && secrets.VERCEL_TOKEN != '' }}
         with:
           vercel-token: ${{ secrets.VERCEL_TOKEN }}
           vercel-org-id: ${{ secrets.VERCEL_ORG_ID }}
           vercel-project-id: ${{ secrets.VERCEL_PROJECT_ID }}
           working-directory: frontend
 
-      - name: Skipping Vercel deploy (no VERCEL_TOKEN)
-        if: ${{ secrets.VERCEL_TOKEN == '' }}
-        run: echo "::warning::VERCEL_TOKEN secret is not set — skipping frontend deployment."
+      - name: Skipping Vercel deploy (no OIDC or VERCEL_TOKEN)
+        if: ${{ vars.VERCEL_OIDC_ENABLED != 'true' && secrets.VERCEL_TOKEN == '' }}
+        run: echo "::warning::Neither VERCEL_OIDC_ENABLED nor VERCEL_TOKEN is configured — skipping frontend deployment."
 
       - name: Comment preview details on PR
         uses: actions/github-script@v7
         if: >
           github.event_name == 'pull_request' &&
-          secrets.VERCEL_TOKEN != '' &&
-          steps.vercel-deploy.outputs.preview-url != ''
+          (steps.vercel-oidc-deploy.outputs.preview-url != '' || steps.vercel-deploy.outputs.preview-url != '')
         with:
           script: |
-            const previewUrl  = '${{ steps.vercel-deploy.outputs.preview-url }}';
+            const previewUrl  = '${{ steps.vercel-oidc-deploy.outputs.preview-url || steps.vercel-deploy.outputs.preview-url }}';
             const contractId  = '${{ needs.deploy-contract.outputs.contract_id }}';
             const body = [
               '## 🚀 Testnet Preview',

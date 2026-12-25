@@ -5,7 +5,8 @@ This document describes the exact XDR types, field names, and encoding rules tha
 off-chain consumers must use to parse events reliably.
 
 For RPC query patterns, decoding examples, and indexing architecture see
-[events.md](events.md).
+[events.md](events.md). For schema evolution, compatibility rules, and
+deprecation policy see [event-schema-policy.md](event-schema-policy.md).
 
 ---
 

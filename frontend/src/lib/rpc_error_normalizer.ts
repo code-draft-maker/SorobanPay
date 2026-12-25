@@ -23,6 +23,8 @@
  * | Unknown           | anything else                                       |
  */
 
+import { mapUnsupportedWalletOperation } from './wallet_operation_fallbacks';
+
 // ─── Public types ─────────────────────────────────────────────────────────────
 
 /**
@@ -60,8 +62,9 @@ export type RpcErrorCategory =
   | 'submission_failed'    // sendTransaction returned ERROR status
   | 'onchain_failed'       // transaction confirmed but returned FAILED status
   | 'confirmation_timeout' // polling timed out — tx may still confirm
-  | 'signing_rejected'     // Freighter popup dismissed or declined
-  | 'wrong_network'        // Freighter / app network passphrase mismatch
+  | 'signing_rejected'             // Freighter popup dismissed or declined
+  | 'unsupported_wallet_operation' // Wallet provider does not support the requested operation
+  | 'wrong_network'                // Freighter / app network passphrase mismatch
   | 'insufficient_funds'   // subscriber XLM or token balance too low
   | 'allowance_too_low'    // token allowance for contract is insufficient
   | 'network_error';       // fetch / RPC connection failure
@@ -471,6 +474,21 @@ export function normalizeRpcError(err: unknown): NormalizedRpcError {
         );
       }
     }
+  }
+
+  // ── 2b. Unsupported wallet provider operation (Issue #1789) ───────────────
+  // Checked before generic signing rejection so capability mismatches get an
+  // explanation and supported alternative while raw details stay in diagnostics.
+  const unsupportedWallet = mapUnsupportedWalletOperation(err);
+  if (unsupportedWallet) {
+    return buildResult(
+      'unsupported_wallet_operation',
+      unsupportedWallet.title,
+      unsupportedWallet.explanation,
+      unsupportedWallet.supportedAlternative,
+      false,
+      unsupportedWallet.diagnostics.sanitizedProviderError,
+    );
   }
 
   // ── 3. Freighter signing rejection / wallet rejection ───────────────────────

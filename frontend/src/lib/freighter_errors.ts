@@ -9,6 +9,12 @@
  * Issue #41: Add graceful handling for Freighter unavailable state
  */
 
+import {
+  mapUnsupportedWalletOperation,
+  type PrivacySafeWalletDiagnostic,
+  type WalletOperation,
+} from "@/lib/wallet_operation_fallbacks";
+
 // ─── Error Types ──────────────────────────────────────────────────────────────
 
 export enum FreighterErrorCode {
@@ -37,10 +43,12 @@ export interface FreighterError {
   code: FreighterErrorCode;
   /** User-friendly error message */
   message: string;
-  /** Technical details for debugging */
+  /** Technical details for debugging (privacy-safe sanitized for unsupported ops) */
   details?: string;
   /** Suggested recovery action */
   recoveryAction?: string;
+  /** Privacy-safe diagnostics when an unsupported wallet operation occurs */
+  diagnostics?: PrivacySafeWalletDiagnostic;
   /** Original error if available */
   originalError?: Error;
 }
@@ -51,9 +59,29 @@ export interface FreighterError {
  * Classify a Freighter error and return structured information.
  * Detects installation issues, permission denials, signing failures, etc.
  */
-export function classifyFreighterError(error: unknown): FreighterError {
+export function classifyFreighterError(
+  error: unknown,
+  operation?: WalletOperation,
+): FreighterError {
   const err = error instanceof Error ? error : new Error(String(error));
   const message = err.message.toLowerCase();
+
+  // Check for unsupported wallet operations before generic patterns so users
+  // receive a clear explanation + supported alternative without raw provider leakage.
+  const unsupportedFallback = mapUnsupportedWalletOperation(error, {
+    operation,
+    providerName: "Freighter",
+  });
+  if (unsupportedFallback) {
+    return {
+      code: FreighterErrorCode.UNSUPPORTED,
+      message: unsupportedFallback.explanation,
+      details: unsupportedFallback.diagnostics.sanitizedProviderError,
+      recoveryAction: unsupportedFallback.supportedAlternative,
+      diagnostics: unsupportedFallback.diagnostics,
+      originalError: err,
+    };
+  }
 
   // Check for Freighter not installed
   if (message.includes("freighter") && message.includes("not found")) {
@@ -128,17 +156,6 @@ export function classifyFreighterError(error: unknown): FreighterError {
       message: "Network error communicating with Freighter",
       details: err.message,
       recoveryAction: "Check your internet connection and try again",
-      originalError: err,
-    };
-  }
-
-  // Check for unsupported version
-  if (message.includes("unsupported") || message.includes("not supported")) {
-    return {
-      code: FreighterErrorCode.UNSUPPORTED,
-      message: "Your version of Freighter is not supported",
-      details: err.message,
-      recoveryAction: "Update Freighter to the latest version",
       originalError: err,
     };
   }
