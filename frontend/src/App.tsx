@@ -6,6 +6,8 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { NetworkStatusIndicator } from './components/NetworkStatusIndicator';
 import { SubscriptionForm } from './components/SubscriptionForm';
 import { TransactionBuilder } from './lib/transaction_builder';
+import { TransactionActivityProvider } from './context/TransactionActivityContext';
+import { TransactionActivityCenter } from './components/TransactionActivityCenter';
 
 const theme = createTheme({
     palette: {
