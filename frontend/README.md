@@ -108,6 +108,15 @@ This approach is preferred for user-facing flows because:
 - `useTransactionPoller` uses exponential back-off, reducing RPC load.
 - Signing and submission errors are handled before confirmation polling begins.
 
+### Resuming transaction tracking
+
+After a subscription transaction is accepted by the RPC, SorobanPay stores only
+the transaction hash, submitting account, network passphrase, and network name
+locally so the `/subscribe` page can offer tracking after a refresh or route
+change. Resume is always an explicit user action: it verifies the active
+Freighter account and network, then polls the saved hash. It never signs or
+submits the transaction again.
+
 ### Legacy all-in-one flow
 
 `buildAndSubmitSubscribe` wraps `buildSignAndSubmitSubscribe` and additionally

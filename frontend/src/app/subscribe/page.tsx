@@ -16,6 +16,8 @@ import SubscriptionForm from "@/components/SubscriptionForm";
 import ContractFooter from "@/components/ContractFooter";
 import { WorkflowPageHeader } from "@/components/WorkflowPageHeader";
 import { useWallet } from "@/hooks/useWallet";
+import ResumeTransactionBanner from "@/components/ResumeTransactionBanner";
+import { NETWORK_PASSPHRASE, RPC_URL } from "@/constants/network";
 
 // ─── Stellar address patterns ─────────────────────────────────────────────────
 // G... for accounts (56 chars), C... for contracts (56 chars)
@@ -132,7 +134,14 @@ function SubscribePageInner() {
 
       {/* Subscription form with pre-populated values */}
       {publicKey ? (
-        <SubscriptionForm initialValues={initialValues} />
+        <>
+          <ResumeTransactionBanner
+            publicKey={publicKey}
+            networkPassphrase={NETWORK_PASSPHRASE}
+            rpcUrl={RPC_URL}
+          />
+          <SubscriptionForm initialValues={initialValues} />
+        </>
       ) : (
         <div className="w-full max-w-lg rounded-2xl border border-gray-800 bg-gray-900/40 p-8 text-center space-y-3">
           <p className="text-2xl" aria-hidden="true">🔒</p>
