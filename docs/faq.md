@@ -119,6 +119,15 @@ The first payment is collectible **immediately** after `subscribe` — the initi
 
 ## Subscription Cancellation
 
+### How do I change an active subscription amount?
+
+On the subscriber dashboard, choose **Change amount** for the subscription. Review
+the current and proposed amount and billing interval, then confirm to open Freighter.
+Only the connected subscriber can authorize the contract update. The dashboard
+reloads the terms from the contract after the transaction is confirmed; cancelling
+or re-subscribing is not required, and the existing next payment date is preserved.
+Amounts in this form are entered in the token's smallest units.
+
 ### How does a subscriber cancel?
 
 Call `cancel(subscriber, merchant)` signed by the subscriber:
