@@ -21,6 +21,8 @@ jobs:
   migration-compatibility-gate:
     name: Pre-deploy backward-compatible migration gate
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
