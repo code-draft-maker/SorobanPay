@@ -158,7 +158,7 @@ export function TransactionTimeline({
   return (
     <section
       aria-label="Transaction timeline"
-      className="space-y-0 print:space-y-2"
+      className="w-full max-w-full overflow-x-hidden space-y-0 print:space-y-2"
     >
       <p className="text-xs font-semibold uppercase tracking-widest text-green-300 mb-3">
         Transaction journey
@@ -192,7 +192,7 @@ export function TransactionTimeline({
 
               {/* Step content */}
               <motion.div
-                className="flex gap-3 items-start w-full"
+                className="flex gap-2.5 sm:gap-3 items-start w-full min-w-0"
                 variants={stepVariants}
                 initial="hidden"
                 animate={isRevealed ? 'visible' : 'hidden'}
@@ -218,23 +218,35 @@ export function TransactionTimeline({
                   {step.icon}
                 </div>
 
-                {/* Label + timestamp */}
-                <div className="pt-1 space-y-0.5">
-                  <p
-                    className={[
-                      'text-sm font-medium transition-colors duration-300',
-                      isRevealed
-                        ? isLast
-                          ? 'text-green-300'
-                          : 'text-gray-200'
-                        : 'text-gray-600',
-                    ].join(' ')}
-                  >
-                    {step.label}
-                  </p>
+                {/* Label + status + timestamp */}
+                <div className="pt-1 space-y-1 min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <p
+                      className={[
+                        'text-sm font-medium break-words transition-colors duration-300',
+                        isRevealed
+                          ? isLast
+                            ? 'text-green-300'
+                            : 'text-gray-200'
+                          : 'text-gray-500',
+                      ].join(' ')}
+                    >
+                      {step.label}
+                    </p>
+                    <span
+                      className={[
+                        'inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium leading-none border',
+                        isRevealed
+                          ? 'border-green-600/70 bg-green-900/50 text-green-200'
+                          : 'border-gray-700 bg-gray-800/70 text-gray-400',
+                      ].join(' ')}
+                    >
+                      {isRevealed ? 'Completed' : 'Pending'}
+                    </span>
+                  </div>
 
                   {timestamp && isRevealed && (
-                    <p className="text-xs text-gray-500 tabular-nums" aria-label={`Step time: ${timestamp}`}>
+                    <p className="text-xs text-gray-400 tabular-nums break-words" aria-label={`Step time: ${timestamp}`}>
                       {timestamp}
                     </p>
                   )}

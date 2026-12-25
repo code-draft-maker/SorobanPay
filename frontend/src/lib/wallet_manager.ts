@@ -17,6 +17,24 @@ import {
   getNetwork,
   signTransaction,
 } from '@stellar/freighter-api';
+import {
+  mapUnsupportedWalletOperation,
+  UnsupportedWalletOperationError,
+  type WalletOperation,
+} from '@/lib/wallet_operation_fallbacks';
+
+function throwIfUnsupportedOperation(
+  error: unknown,
+  operation: WalletOperation,
+): void {
+  const fallback = mapUnsupportedWalletOperation(error, {
+    operation,
+    providerName: 'Freighter',
+  });
+  if (fallback) {
+    throw new UnsupportedWalletOperationError(fallback);
+  }
+}
 
 // ─── Freighter detection ──────────────────────────────────────────────────────
 
@@ -93,12 +111,14 @@ export async function connectWallet(): Promise<string> {
   // Request explicit account access for this session
   const access = await requestAccess();
   if (access.error) {
+    throwIfUnsupportedOperation(access.error, 'unknown_operation');
     throw new Error(`Access was denied: ${access.error}`);
   }
 
   // Retrieve the public key from the current session response
   const keyResult = await getAddress();
   if (keyResult.error) {
+    throwIfUnsupportedOperation(keyResult.error, 'unknown_operation');
     throw new Error(`Could not retrieve public key: ${keyResult.error}`);
   }
   if (!keyResult.address) {
@@ -145,17 +165,24 @@ export async function signTx(
     let networkResult: Awaited<ReturnType<typeof getNetwork>>;
     try {
       [accountResult, networkResult] = await Promise.all([getAddress(), getNetwork()]);
-    } catch {
+    } catch (err) {
+      throwIfUnsupportedOperation(err, 'get_network');
       throw new Error('Unable to verify the current Freighter account and network. Reconnect your wallet and try again.');
     }
 
     if (accountResult.error || !accountResult.address) {
+      if (accountResult.error) {
+        throwIfUnsupportedOperation(accountResult.error, 'unknown_operation');
+      }
       throw new Error('Unable to verify the current Freighter account. Reconnect your wallet and try again.');
     }
     if (accountResult.address !== expectedPublicKey) {
       throw new Error('The Freighter account changed before signing. Review the transaction with your current wallet and try again.');
     }
     if (networkResult.error || !networkResult.networkPassphrase) {
+      if (networkResult.error) {
+        throwIfUnsupportedOperation(networkResult.error, 'get_network');
+      }
       throw new Error('Unable to verify the current Freighter network. Reconnect your wallet and try again.');
     }
     if (networkResult.networkPassphrase !== networkPassphrase) {
@@ -163,9 +190,16 @@ export async function signTx(
     }
   }
 
-  const result = await signTransaction(xdr, { networkPassphrase });
+  let result: Awaited<ReturnType<typeof signTransaction>>;
+  try {
+    result = await signTransaction(xdr, { networkPassphrase });
+  } catch (err) {
+    throwIfUnsupportedOperation(err, 'sign_transaction');
+    throw err;
+  }
 
   if ('error' in result && result.error) {
+    throwIfUnsupportedOperation(result.error, 'sign_transaction');
     throw new Error(`Transaction signing failed: ${result.error}`);
   }
 
