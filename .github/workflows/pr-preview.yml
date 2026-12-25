@@ -1,0 +1,113 @@
+name: PR Preview Environments
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  schedule:
+    # Daily cleanup of expired preview environments
+    - cron: '0 2 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-preview-${{ github.event.pull_request.number || 'cleanup' }}
+  cancel-in-progress: true
+
+env:
+  PREVIEW_TTL_HOURS: '48'
+  PREVIEW_DOMAIN: ${{ vars.PREVIEW_DOMAIN || 'preview.sorobanpay.local' }}
+
+jobs:
+  deploy-preview:
+    if: github.event_name == 'pull_request' && github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy isolated PR preview
+        id: preview
+        env:
+          DRY_RUN: ${{ vars.PREVIEW_DRY_RUN || 'true' }}
+        run: |
+          chmod +x deploy/pr_preview.sh
+          PREVIEW_URL=$(./deploy/pr_preview.sh deploy \
+            --pr "${{ github.event.pull_request.number }}" \
+            --sha "${{ github.event.pull_request.sha }}" \
+            --domain "${PREVIEW_DOMAIN}" \
+            --ttl-hours "${PREVIEW_TTL_HOURS}")
+          echo "url=${PREVIEW_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Post preview URL on PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const prNumber = context.issue.number;
+            const previewUrl = '${{ steps.preview.outputs.url }}';
+            const marker = '<!-- sorobanpay-pr-preview -->';
+            const body = [
+              marker,
+              '### Pull Request Preview Environment',
+              '',
+              `- **Preview URL:** ${previewUrl}`,
+              `- **Commit:** \`${context.sha.slice(0, 7)}\``,
+              `- **Expiration:** ${process.env.PREVIEW_TTL_HOURS}h after last update or when PR is closed`,
+            ].join('\n');
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: prNumber,
+            });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: prNumber,
+                body,
+              });
+            }
+
+  teardown-preview:
+    if: github.event_name == 'pull_request' && github.event.action == 'closed'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Tear down PR preview
+        env:
+          DRY_RUN: ${{ vars.PREVIEW_DRY_RUN || 'true' }}
+        run: |
+          chmod +x deploy/pr_preview.sh
+          ./deploy/pr_preview.sh teardown --pr "${{ github.event.pull_request.number }}"
+
+  expire-previews:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clean up expired PR previews
+        env:
+          DRY_RUN: ${{ vars.PREVIEW_DRY_RUN || 'true' }}
+        run: |
+          chmod +x deploy/pr_preview.sh
+          ./deploy/pr_preview.sh expire --ttl-hours "${PREVIEW_TTL_HOURS}"

@@ -280,3 +280,18 @@ When `REDIS_URL` is unset:
 | `redis-config.yaml` | ConfigMap with redis.conf for caching |
 | `redis-service.yaml` | Redis ClusterIP + headless Services |
 | `redis-statefulset.yaml` | Redis StatefulSet with PVC, probes, resource limits |
+
+## Verifying Container Image Signatures Before Rollout
+
+Before applying or rolling out updated Kubernetes workloads, verify that the target image is pinned to an immutable `sha256` digest, signed by an approved GitHub Actions workflow identity via Cosign, and (optionally) backed by GitHub build provenance:
+
+```bash
+./scripts/verify-k8s-image-signature.sh \
+  --image "ghcr.io/chrisland58/sorobanpay-api@sha256:<digest>" \
+  --expected-digest "sha256:<digest>" \
+  --identity "^https://github\.com/Chrisland58/SorobanPay/\.github/workflows/.*" \
+  --repo "Chrisland58/SorobanPay" \
+  --require-provenance
+```
+
+Unsigned images, unpinned tags, or mismatched digests are rejected with a non-zero exit code.
