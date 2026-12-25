@@ -4,6 +4,18 @@ Visual diagrams for SorobanPay's system architecture, transaction flows, deploym
 
 For the written architecture description and storage/event schemas see [docs/architecture.md](./architecture.md).
 
+## Authoritative Source & Review Steps
+
+`docs/architecture-diagrams.md` is the authoritative source for SorobanPay's architecture diagrams. Diagrams are written in Mermaid so they render directly in GitHub/Markdown without checked-in binary or SVG drift.
+
+When modifying services, workers, or transaction submission flows:
+1. Update the Mermaid blocks in this file to match `docker-compose.yml`, `contracts/`, `backend/`, and `frontend/`.
+2. Distinguish **read paths** (dashed `-.->` / `read:` labels, such as RPC simulation, `getEvents()` polling, and API queries) from **write paths** (solid `==>` / `write:` labels, such as signed transaction submission and ledger state mutations).
+3. Validate the diagrams against the service inventory before committing:
+   ```bash
+   node scripts/validate-architecture-diagrams.mjs
+   ```
+
 ---
 
 ## Table of Contents
@@ -38,20 +50,25 @@ graph TB
     end
 
     subgraph OffChain["Off-Chain (Optional)"]
-        BE["Backend / Indexer<br/>Node.js + PostgreSQL"]
+        BE["Backend / Indexer<br/>Node.js"]
+        PG["PostgreSQL<br/>Indexed Events & State"]
+        RD["Redis<br/>Cache & Optional Worker Queue"]
         MERCHANT["Merchant Portal<br/>or Admin Panel"]
     end
 
-    FE -- "1 signs tx" --> FW
-    FW -- "2 returns signed tx" --> FE
-    FE -- "3 submit/simulate" --> RPC
-    RPC -- "4 invoke" --> SC
-    SC -- "5 transfer" --> TOKEN
-    SC -- "6 write/read" --> LEDGER
-    SC -- "7 emit events" --> RPC
-    RPC -- "8 poll getEvents()" --> BE
-    BE -- "9 REST/GraphQL API" --> MERCHANT
-    MERCHANT -- "10 trigger execute_payment" --> RPC
+    FE -. "read: simulateTransaction" .-> RPC
+    FE == "write: 1 sign tx" ==> FW
+    FW == "write: 2 signed tx" ==> FE
+    FE == "write: 3 sendTransaction" ==> RPC
+    RPC == "write: 4 invoke" ==> SC
+    SC == "write: 5 transfer" ==> TOKEN
+    SC == "write: 6 write/read state" ==> LEDGER
+    SC -. "read: 7 emit events" .-> RPC
+    RPC -. "read: 8 poll getEvents()" .-> BE
+    BE == "write: persist events" ==> PG
+    BE -. "read/write: cache & queues" .-> RD
+    PG -. "read: 9 REST/GraphQL API" .-> MERCHANT
+    MERCHANT == "write: 10 trigger execute_payment" ==> RPC
 ```
 
 ---
