@@ -1,0 +1,30 @@
+name: Synthetic Checks
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-checks:
+    name: Public frontend and API synthetic journey
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: vars.SYNTHETIC_FRONTEND_URL != '' && vars.SYNTHETIC_API_URL != ''
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run non-mutating synthetic checks
+        env:
+          FRONTEND_URL: ${{ vars.SYNTHETIC_FRONTEND_URL }}
+          API_URL: ${{ vars.SYNTHETIC_API_URL }}
+          ALERT_WEBHOOK_URL: ${{ secrets.SYNTHETIC_ALERT_WEBHOOK_URL }}
+          SYNTHETIC_API_KEY: ${{ secrets.SYNTHETIC_API_KEY }}
+        run: node scripts/synthetic-check.mjs

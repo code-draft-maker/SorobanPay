@@ -521,7 +521,45 @@ retry attempts for the same event.
 - **Respond quickly** — Your endpoint must respond within **10 seconds**. For
   slow processing, respond 200 immediately and process asynchronously.
 - **Secret storage** — Store `SOROBANPAY_WEBHOOK_SECRET` in an environment
-  variable or secret manager. Never log, print, or commit it.
+  variable or secret manager. Never log, print, or commit it, and avoid logging
+  raw signature headers or subscriber PII.
+- **Webhook delivery is not chain finality** — A webhook notification indicates
+  the indexer observed an event, not that the ledger state is irreversibly
+  finalized or authoritative. Keep the Soroban contract as the source of truth:
+  for high-value or irreversible fulfillment, confirm the `txHash` and contract
+  state via Stellar/Soroban RPC before releasing goods or funds.
+
+### Key rotation
+
+To rotate a signing secret without dropping in-flight deliveries:
+
+1. Generate a new secret (`openssl rand -hex 32`) and configure your receiver
+   to accept both `SOROBANPAY_WEBHOOK_SECRET` (new) and
+   `SOROBANPAY_WEBHOOK_SECRET_PREVIOUS` (old).
+2. Update the webhook endpoint secret in SorobanPay.
+3. Verify incoming signatures against both secrets using `timingSafeEqual`:
+
+```ts
+function verifyWithRotation(rawBody: Buffer, sigHeader: string): boolean {
+  const secrets = [
+    process.env.SOROBANPAY_WEBHOOK_SECRET,
+    process.env.SOROBANPAY_WEBHOOK_SECRET_PREVIOUS,
+  ].filter((s): s is string => Boolean(s));
+
+  return secrets.some((secret) => {
+    const expected = `sha256=${crypto
+      .createHmac('sha256', secret)
+      .update(rawBody)
+      .digest('hex')}`;
+    const a = Buffer.from(sigHeader, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  });
+}
+```
+
+4. Once all in-flight retries signed with the old secret have completed, remove
+   `SOROBANPAY_WEBHOOK_SECRET_PREVIOUS` from your environment.
 
 ---
 
@@ -611,6 +649,37 @@ If your endpoint was down and you missed deliveries:
 5. **Reconcile with on-chain state** — for payment events, cross-reference
    `txHash` against [Stellar Expert](https://stellar.expert) to confirm
    on-chain status independently of the webhook delivery.
+
+---
+
+## Signing-key rotation
+
+Rotate webhook signing secrets without dropping in-flight deliveries or accepting unsigned requests by using overlapping key IDs (`keyId`).
+
+### Overlapping key IDs
+
+During rotation (`rotateWebhookKey`), SorobanPay promotes the new key to `active` and moves the previous key to `retiring` with a bounded `expiresAt` overlap window (default 24 hours):
+
+- **Signing**: Outbound deliveries are signed with the single `active` key (`signPayloadWithKey`), which emits the `signatureHeader` (`sha256=<hex>`) and `keyId`.
+- **Verification**: Receivers validate against all non-expired `active` and `retiring` keys (`verifyWebhookSignatureWithKeys`). If `keyId` is provided, only that key is checked; otherwise, all valid `active`/`retiring` keys are tried.
+- **Metadata safety**: Never log raw secrets. Use `toSafeKeyMetadata` to inspect `keyId`, `status`, and `hint` without exposing `secret`.
+
+### Receiver rollout order
+
+1. **Prepare the receiver**: Deploy your webhook handler with both the current (`retiring`) and new (`active`) secrets configured so it accepts either `keyId`.
+2. **Rotate the key**: Trigger key rotation in SorobanPay so new deliveries are signed with the new `active` `keyId` while in-flight retries signed with the `retiring` `keyId` still verify.
+3. **Drain the overlap window**: Wait for the `retiring` key's `expiresAt` window to elapse (or for all in-flight retries to complete).
+4. **Remove the old secret**: Remove the old secret from your receiver configuration.
+
+### Failure handling
+
+- **Never fall back to unsigned acceptance**: If verification fails (invalid signature, unknown `keyId`, or expired/revoked key), return `401 Unauthorized` immediately.
+- **Misconfigured receiver**: If deliveries fail with `401` during rollout, update the receiver's secret store, then replay failed deliveries via `POST /api/v1/webhooks/<id>/replay-all`.
+
+### Confirming the old key is no longer accepted
+
+1. Verify the old key's status is `revoked` or its `expiresAt` timestamp is in the past.
+2. Send a test payload signed with the old key's `keyId` and confirm the receiver rejects it with `401 Unauthorized` (`verifyWebhookSignatureWithKeys` returns `false`).
 
 ---
 

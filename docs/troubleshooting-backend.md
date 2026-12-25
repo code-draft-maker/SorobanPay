@@ -1,4 +1,6 @@
-# Backend Troubleshooting Guide
+# Backend Troubleshooting
+
+> For a cross-layer mapping of Frontend/Wallet, Backend API, and Soroban Contract errors, see the [Unified Error Reference](./unified-error-reference.md). Guide
 
 This guide covers the SorobanPay backend services: the **event indexer**, **payout summary generator**, **payment scheduler**, **webhook notifier**, and the **reconciler**. For Freighter/frontend issues see [README.md §Troubleshooting Freighter](../README.md#troubleshooting-freighter). For deployment issues see [README.md §Troubleshooting](../README.md#troubleshooting).
 

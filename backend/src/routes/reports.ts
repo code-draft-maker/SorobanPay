@@ -16,7 +16,8 @@
  *    large exports (>10 000 rows) never buffer the full dataset in memory.
  *  - RFC 4180-compliant CSV with proper quoting/escaping.
  *  - Rate-limited to 1 request per minute per IP (exportLimiter).
- *  - JWT auth middleware placeholder (uncomment when BE-55 is merged).
+ *  - Merchant JWT identity is enforced by the mounted middleware and checked
+ *    against the requested merchant before report data is returned.
  *
  * CSV columns:
  *   Date, Subscriber, Token, Amount (human-readable), Amount (raw), Tx Hash, Status
@@ -65,7 +66,25 @@ const CSV_HEADERS = [
   'Status',
 ];
 
-import { toCsvRow } from '../utils/csv';
+function reportDate(value: string, endOfDate: boolean): Date {
+  if (endOfDate && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return new Date(`${value}T23:59:59.999Z`);
+  }
+  return new Date(value);
+}
+
+/** Escape a single CSV cell value per RFC 4180. */
+function escapeCsvCell(value: string): string {
+  if (/[",\r\n]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
+
+/** Format a CSV row from an array of cell values. */
+function toCsvRow(cells: string[]): string {
+  return cells.map(escapeCsvCell).join(',') + '\r\n';
+}
 
 /**
  * Convert a raw amount string (BigInt-compatible) to a human-readable decimal.
@@ -238,6 +257,16 @@ router.get(
   async (req: Request, res: Response): Promise<void> => {
     const query = (req as any).validatedQuery as ReportQuery;
     const reqLog = (req as any).log ?? console;
+    const authenticatedMerchant = res.locals.merchantAddress as string | undefined;
+
+    if (!authenticatedMerchant) {
+      res.status(401).json({ error: 'Merchant authentication required' });
+      return;
+    }
+    if (authenticatedMerchant !== query.merchant) {
+      res.status(403).json({ error: 'Merchant does not match authenticated account' });
+      return;
+    }
 
     reqLog.info({
       event: 'report.export.start',
@@ -269,8 +298,8 @@ router.get(
 
     if (query.from || query.to) {
       where.createdAt = {};
-      if (query.from) (where.createdAt as any).gte = new Date(query.from);
-      if (query.to) (where.createdAt as any).lte = new Date(query.to);
+      if (query.from) (where.createdAt as any).gte = reportDate(query.from, false);
+      if (query.to) (where.createdAt as any).lte = reportDate(query.to, true);
     }
 
     if (query.status === 'success') {
@@ -380,86 +409,5 @@ router.get(
     }
   },
 );
-
-import {
-  createSnapshotExportJob,
-  getExportStatus,
-  downloadExportSnapshot,
-  ExportError,
-} from '../services/snapshotExportService';
-
-// ── Async Snapshot Export Flow (Issue #1600) ──────────────────────────────────
-
-router.post('/export/async', async (req: Request, res: Response) => {
-  const merchant = (req.body.merchant || req.query.merchant || (req as any).tenantId) as string;
-  if (!merchant) {
-    return res.status(400).json({ error: 'merchant is required for export' });
-  }
-
-  try {
-    const job = await createSnapshotExportJob(merchant, async (snapshotAt) => {
-      // Query bounded to snapshotAt timestamp
-      const payments = await prisma.payment.findMany({
-        where: {
-          merchant,
-          createdAt: { lte: snapshotAt },
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 50000,
-      });
-      return payments;
-    });
-
-    res.status(202).json({
-      jobId: job.jobId,
-      status: job.status,
-      snapshotAt: job.snapshotAt,
-      downloadToken: job.downloadToken,
-      expiresAt: job.expiresAt,
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to start export job' });
-  }
-});
-
-router.get('/export/status/:jobId', (req: Request, res: Response) => {
-  const { jobId } = req.params;
-  const merchant = (req.query.merchant || (req as any).tenantId) as string;
-  if (!merchant) {
-    return res.status(400).json({ error: 'merchant query parameter is required' });
-  }
-
-  try {
-    const status = getExportStatus(jobId, merchant);
-    res.json(status);
-  } catch (err: any) {
-    if (err instanceof ExportError) {
-      return res.status(err.statusCode).json({ error: err.message });
-    }
-    res.status(500).json({ error: 'Failed to retrieve export status' });
-  }
-});
-
-router.get('/export/download/:jobId', (req: Request, res: Response) => {
-  const { jobId } = req.params;
-  const merchant = (req.query.merchant || (req as any).tenantId) as string;
-  const token = req.query.token as string;
-
-  if (!merchant || !token) {
-    return res.status(400).json({ error: 'merchant and token are required for download' });
-  }
-
-  try {
-    const { filename, csv } = downloadExportSnapshot(jobId, merchant, token);
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.send(csv);
-  } catch (err: any) {
-    if (err instanceof ExportError) {
-      return res.status(err.statusCode).json({ error: err.message });
-    }
-    res.status(500).json({ error: 'Download failed' });
-  }
-});
 
 export default router;

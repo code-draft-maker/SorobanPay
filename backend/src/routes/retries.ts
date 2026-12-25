@@ -9,7 +9,13 @@
 
 import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
-import { cancelRetries } from '../services/retryQueue';
+import { requireAdmin } from '../middleware/adminAuth';
+import {
+  cancelRetries,
+  getRetryQueuePauseState,
+  pauseRetryQueue,
+  resumeRetryQueue,
+} from '../services/retryQueue';
 
 const router = Router({ mergeParams: true });
 
@@ -108,3 +114,40 @@ router.delete('/', async (req: Request, res: Response) => {
 });
 
 export default router;
+
+export const retryQueueAdminRouter = Router();
+
+retryQueueAdminRouter.get('/retry-queue/state', requireAdmin, async (_req: Request, res: Response) => {
+  try {
+    res.json(await getRetryQueuePauseState());
+  } catch (err) {
+    console.error('[retry-queue] state error:', err);
+    res.status(500).json({ error: 'Failed to read retry queue state.' });
+  }
+});
+
+retryQueueAdminRouter.post('/retry-queue/pause', requireAdmin, async (req: Request, res: Response) => {
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason : '';
+  if (!reason.trim()) return res.status(400).json({ error: 'reason is required' });
+  try {
+    const actor = res.locals.adminPayload?.sub;
+    if (typeof actor !== 'string' || !actor) return res.status(401).json({ error: 'Admin identity missing' });
+    res.json(await pauseRetryQueue(actor, reason));
+  } catch (err) {
+    console.error('[retry-queue] pause error:', err);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to pause retry queue.' });
+  }
+});
+
+retryQueueAdminRouter.post('/retry-queue/resume', requireAdmin, async (req: Request, res: Response) => {
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason : '';
+  if (!reason.trim()) return res.status(400).json({ error: 'reason is required' });
+  try {
+    const actor = res.locals.adminPayload?.sub;
+    if (typeof actor !== 'string' || !actor) return res.status(401).json({ error: 'Admin identity missing' });
+    res.json(await resumeRetryQueue(actor, reason));
+  } catch (err) {
+    console.error('[retry-queue] resume error:', err);
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to resume retry queue.' });
+  }
+});

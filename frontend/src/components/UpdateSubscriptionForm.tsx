@@ -5,24 +5,21 @@
  *
  * Frontend UI for the on-chain `update_subscription` contract function.
  *
- * Currently subscribers must cancel and re-subscribe just to change their
- * amount or billing interval. This component lets them update the amount and
- * interval of an existing subscription in place — one transaction, no
- * re-subscription needed, and the current billing cycle is not interrupted
- * (the contract deliberately leaves `next_payment` untouched).
+ * Lets a subscriber update an existing subscription in place with one signed
+ * transaction. The current billing cycle is not interrupted because the
+ * contract deliberately leaves `next_payment` untouched.
  *
  * Features (Issue #794):
  *   - Fields pre-filled with the current subscription values (via `initialValues`
  *     or by loading them from `get_subscription`).
  *   - Validation matches the contract error conditions:
- *       * amount > 0            (AmountMustBePositive)
+ *       * 0 < amount <= 10^18   (AmountMustBePositive / AmountTooLarge)
  *       * 86400 <= interval <= 31536000 (IntervalTooShort/IntervalTooLong)
  *   - Confirmation modal before submitting.
  *   - Shows the transaction hash with a Stellar Expert explorer link on success.
  */
 
 import { useState, useCallback, useEffect, type FormEvent } from 'react';
-import DisabledActionReason, { getFirstDisabledReason } from '@/components/DisabledActionReason';
 import { useWallet } from '@/hooks/useWallet';
 import { buildExplorerUrl } from '@/hooks/useTransactionPoller';
 import { buildAndSubmitUpdateSubscription } from '@/lib/transaction_builder';
@@ -39,7 +36,7 @@ export interface UpdateSubscriptionInitialValues {
   merchantAddress?: string;
   /** Current token contract C-address (optional — used to load current values). */
   tokenAddress?: string;
-  /** Current payment amount (token units). */
+  /** Current payment amount in the token's smallest unit. */
   amount?: string;
   /** Current payment interval in seconds. */
   interval?: string;
@@ -48,6 +45,8 @@ export interface UpdateSubscriptionInitialValues {
 export interface UpdateSubscriptionFormProps {
   /** Optional pre-filled current subscription values. */
   initialValues?: UpdateSubscriptionInitialValues;
+  /** Called only after the update transaction is confirmed on-chain. */
+  onSuccess?: (txHash: string) => void;
 }
 
 interface FieldErrors {
@@ -75,12 +74,18 @@ const hintCls = 'text-xs text-gray-300 leading-relaxed';
 
 function ConfirmModal({
   merchantAddress,
+  tokenAddress,
+  currentAmount,
+  currentInterval,
   amount,
   interval,
   onConfirm,
   onCancel,
 }: {
   merchantAddress: string;
+  tokenAddress: string;
+  currentAmount: string;
+  currentInterval: string;
   amount: string;
   interval: string;
   onConfirm: () => void;
@@ -116,7 +121,13 @@ function ConfirmModal({
         <dl className="bg-gray-800/60 rounded-lg divide-y divide-gray-700 text-sm">
           {[
             ['Merchant', merchantAddress],
-            ['New amount', `${amount} tokens`],
+            ['Token contract', tokenAddress],
+            ['Current amount', `${currentAmount} smallest units`],
+            ['New amount', `${amount} smallest units`],
+            [
+              'Current interval',
+              `${currentDays} day${currentDays !== 1 ? 's' : ''} (${currentInterval} s)`,
+            ],
             [
               'New interval',
               `${days} day${days !== 1 ? 's' : ''} (${interval} s)`,
@@ -154,6 +165,7 @@ function ConfirmModal({
 
 export default function UpdateSubscriptionForm({
   initialValues,
+  onSuccess,
 }: UpdateSubscriptionFormProps = {}) {
   const { publicKey, isCheckingFreighter, freighterInstalled, connect } = useWallet();
   const { showToast } = useToast();
@@ -163,7 +175,11 @@ export default function UpdateSubscriptionForm({
   );
   const [tokenAddress] = useState(initialValues?.tokenAddress ?? '');
   const [amount, setAmount] = useState(initialValues?.amount ?? '');
+  const [currentAmount, setCurrentAmount] = useState(initialValues?.amount ?? '');
   const [interval, setInterval] = useState(initialValues?.interval ?? '');
+  const [currentInterval, setCurrentInterval] = useState(
+    initialValues?.interval ?? '',
+  );
 
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [showConfirm, setShowConfirm] = useState(false);
@@ -242,8 +258,18 @@ export default function UpdateSubscriptionForm({
       const currentAmount = data.amount;
       const currentInterval = data.interval;
 
-      setAmount(typeof currentAmount === 'bigint' ? currentAmount.toString() : String(currentAmount ?? ''));
-      setInterval(typeof currentInterval === 'bigint' ? currentInterval.toString() : String(currentInterval ?? ''));
+      const amountValue =
+        typeof currentAmount === 'bigint'
+          ? currentAmount.toString()
+          : String(currentAmount ?? '');
+      const intervalValue =
+        typeof currentInterval === 'bigint'
+          ? currentInterval.toString()
+          : String(currentInterval ?? '');
+      setAmount(amountValue);
+      setCurrentAmount(amountValue);
+      setInterval(intervalValue);
+      setCurrentInterval(intervalValue);
     } catch (err) {
       setLoadCurrentError(
         err instanceof Error ? err.message : 'Failed to load current subscription values.',
@@ -263,11 +289,13 @@ export default function UpdateSubscriptionForm({
         'Must be a valid Stellar G-address (56 characters, starts with G).';
     }
 
-    const amountNum = Number(amount);
+    const amountValue = /^\d+$/.test(amount.trim()) ? BigInt(amount.trim()) : null;
     if (!amount.trim()) {
       errors.amount = 'Amount is required.';
-    } else if (!Number.isInteger(amountNum) || isNaN(amountNum) || amountNum <= 0) {
+    } else if (amountValue === null || amountValue <= 0n) {
       errors.amount = 'Amount must be a whole number greater than 0.';
+    } else if (amountValue > 10n ** 18n) {
+      errors.amount = 'Amount must not exceed 1,000,000,000,000,000,000 smallest units.';
     }
 
     const intervalNum = Number(interval);
@@ -309,7 +337,7 @@ export default function UpdateSubscriptionForm({
         {
           subscriber: publicKey,
           merchant: merchantAddress.trim(),
-          newAmount: Number(amount),
+          newAmount: BigInt(amount),
           newInterval: Number(interval),
         },
         CONTRACT_ID,
@@ -329,35 +357,12 @@ export default function UpdateSubscriptionForm({
   }
 
   const canSubmit =
-    !!publicKey && !!merchantAddress.trim() && !!amount.trim() && !!interval.trim();
-
-  const submitDisabledInfo = getFirstDisabledReason([
-    {
-      when: isSubmitting,
-      reason: 'Transaction is currently submitting.',
-      nextStep: 'Wait for wallet confirmation or network settlement to finish.',
-    },
-    {
-      when: !publicKey,
-      reason: 'Wallet not connected.',
-      nextStep: 'Connect your Stellar wallet to update this subscription.',
-    },
-    {
-      when: !merchantAddress.trim(),
-      reason: 'Merchant address is required.',
-      nextStep: 'Enter the merchant Stellar address above.',
-    },
-    {
-      when: !amount.trim(),
-      reason: 'New amount is required.',
-      nextStep: 'Enter the updated subscription amount.',
-    },
-    {
-      when: !interval.trim(),
-      reason: 'Billing interval is required.',
-      nextStep: 'Enter the billing interval in seconds.',
-    },
-  ]);
+    !!publicKey &&
+    !!merchantAddress.trim() &&
+    !!amount.trim() &&
+    !!interval.trim() &&
+    !!currentAmount &&
+    !!currentInterval;
 
   const showLoadCurrent = !!publicKey && !!tokenAddress.trim();
 
@@ -366,6 +371,9 @@ export default function UpdateSubscriptionForm({
       {showConfirm && (
         <ConfirmModal
           merchantAddress={merchantAddress}
+          tokenAddress={tokenAddress}
+          currentAmount={currentAmount}
+          currentInterval={currentInterval}
           amount={amount}
           interval={interval}
           onConfirm={confirmAndSubmit}
@@ -448,6 +456,7 @@ export default function UpdateSubscriptionForm({
             placeholder="G…"
             value={merchantAddress}
             onChange={(e) => setMerchantAddress(e.target.value)}
+            readOnly={Boolean(initialValues?.merchantAddress)}
             disabled={isSubmitting}
             aria-invalid={!!fieldErrors.merchantAddress}
             aria-describedby={
@@ -502,14 +511,15 @@ export default function UpdateSubscriptionForm({
         {/* New amount */}
         <div className="mb-4">
           <label htmlFor="update-amount" className={labelCls}>
-            New amount<span aria-hidden="true" className="text-red-400 ml-1">*</span>
+            New amount (smallest token units)
+            <span aria-hidden="true" className="text-red-400 ml-1">*</span>
           </label>
           <input
             id="update-amount"
             type="text"
             inputMode="numeric"
             autoComplete="off"
-            placeholder="e.g. 100"
+            placeholder="e.g. 10000000"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             disabled={isSubmitting}
@@ -522,7 +532,9 @@ export default function UpdateSubscriptionForm({
               {fieldErrors.amount}
             </p>
           )}
-          <p className={hintCls + ' mt-1'}>Must be greater than 0.</p>
+          <p className={hintCls + ' mt-1'}>
+            Enter a positive whole number, up to 1,000,000,000,000,000,000.
+          </p>
         </div>
 
         {/* New interval */}
@@ -539,6 +551,7 @@ export default function UpdateSubscriptionForm({
             placeholder="e.g. 2592000 (30 days)"
             value={interval}
             onChange={(e) => setInterval(e.target.value)}
+            readOnly={Boolean(initialValues?.interval)}
             disabled={isSubmitting}
             aria-invalid={!!fieldErrors.interval}
             aria-describedby={fieldErrors.interval ? 'update-interval-error' : undefined}
@@ -595,16 +608,10 @@ export default function UpdateSubscriptionForm({
         <button
           type="submit"
           disabled={!canSubmit || isSubmitting}
-          aria-describedby={submitDisabledInfo ? 'update-subscription-disabled-reason' : undefined}
           className="w-full rounded-lg bg-blue-600 hover:bg-blue-500 active:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed py-3 text-sm font-semibold text-white transition-all duration-150 min-h-[48px] hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900"
         >
           {isSubmitting ? 'Submitting…' : 'Update Subscription'}
         </button>
-        <DisabledActionReason
-          id="update-subscription-disabled-reason"
-          reason={submitDisabledInfo?.reason}
-          nextStep={submitDisabledInfo?.nextStep}
-        />
       </form>
     </div>
   );

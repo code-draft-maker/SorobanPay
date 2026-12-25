@@ -1,0 +1,109 @@
+name: PostgreSQL Minor-Version Upgrade Validation
+
+on:
+  schedule:
+    # Weekly on Sundays at 04:00 UTC
+    - cron: '0 4 * * 0'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      source_version:
+        description: 'Source PostgreSQL minor version (e.g. 15.8)'
+        required: false
+        default: '15.8'
+      target_version:
+        description: 'Target PostgreSQL minor version (e.g. 15.10)'
+        required: false
+        default: '15.10'
+
+permissions:
+  contents: read
+
+jobs:
+  pg-minor-upgrade-validation:
+    name: Validate PostgreSQL Minor-Version Upgrade
+    runs-on: ubuntu-latest
+    services:
+      postgres-source:
+        image: postgres:${{ github.event.inputs.source_version || '15.8' }}-alpine
+        env:
+          POSTGRES_USER: sorobanpay
+          POSTGRES_PASSWORD: upgrade_source_password
+          POSTGRES_DB: sorobanpay_source
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+      postgres-target:
+        image: postgres:${{ github.event.inputs.target_version || '15.10' }}-alpine
+        env:
+          POSTGRES_USER: sorobanpay
+          POSTGRES_PASSWORD: upgrade_target_password
+          POSTGRES_DB: sorobanpay_target
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Seed representative snapshot on isolated source
+        env:
+          PGPASSWORD: upgrade_source_password
+        run: |
+          psql -h 127.0.0.1 -p 5432 -U sorobanpay -d sorobanpay_source -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE IF NOT EXISTS "_prisma_migrations" (
+            id TEXT PRIMARY KEY,
+            migration_name TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS "Subscription" (
+            id TEXT PRIMARY KEY,
+            status TEXT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS "Payment" (
+            id TEXT PRIMARY KEY,
+            amount BIGINT NOT NULL
+          );
+          CREATE TABLE IF NOT EXISTS "AuditLog" (
+            id TEXT PRIMARY KEY,
+            action TEXT NOT NULL
+          );
+          INSERT INTO "_prisma_migrations" (id, migration_name) VALUES ('m1', 'init') ON CONFLICT DO NOTHING;
+          INSERT INTO "Subscription" (id, status) VALUES ('sub_upgrade_1', 'ACTIVE') ON CONFLICT DO NOTHING;
+          INSERT INTO "Payment" (id, amount) VALUES ('pay_upgrade_1', 1000000) ON CONFLICT DO NOTHING;
+          INSERT INTO "AuditLog" (id, action) VALUES ('aud_upgrade_1', 'SUBSCRIPTION_CREATED') ON CONFLICT DO NOTHING;
+          SQL
+
+      - name: Run PostgreSQL minor-version upgrade validation
+        env:
+          SOURCE_PG_VERSION: ${{ github.event.inputs.source_version || '15.8' }}
+          TARGET_PG_VERSION: ${{ github.event.inputs.target_version || '15.10' }}
+          SOURCE_DATABASE_URL: postgresql://sorobanpay:upgrade_source_password@127.0.0.1:5432/sorobanpay_source
+          TARGET_DATABASE_URL: postgresql://sorobanpay:upgrade_target_password@127.0.0.1:5433/sorobanpay_target
+          REPORT_FILE: ${{ runner.temp }}/pg-upgrade-validation-report.json
+          LOG_FILE: ${{ runner.temp }}/pg-upgrade-validation.log
+        run: ./scripts/db-upgrade-validation.sh
+
+      - name: Upload upgrade validation logs and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pg-upgrade-validation-artifacts
+          path: |
+            ${{ runner.temp }}/pg-upgrade-validation-report.json
+            ${{ runner.temp }}/pg-upgrade-validation.log
+          retention-days: 30

@@ -159,6 +159,9 @@ async function sendViaTwilio(to: string, body: string): Promise<{ messageId: str
         }
       });
     });
+    req.setTimeout(Number(process.env.SMS_PROVIDER_TIMEOUT_MS ?? 10_000), () => {
+      req.destroy(new Error('SMS provider request timed out'));
+    });
 
     req.on('error', reject);
     req.write(payload);
@@ -200,6 +203,9 @@ async function sendViaVonage(to: string, body: string): Promise<{ messageId: str
           reject(new Error('Failed to parse Vonage response'));
         }
       });
+    });
+    req.setTimeout(Number(process.env.SMS_PROVIDER_TIMEOUT_MS ?? 10_000), () => {
+      req.destroy(new Error('SMS provider request timed out'));
     });
 
     req.on('error', reject);

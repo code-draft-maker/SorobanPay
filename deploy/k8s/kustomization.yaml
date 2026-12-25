@@ -21,3 +21,6 @@ resources:
   - redis-config.yaml
   - redis-service.yaml
   - redis-statefulset.yaml
+
+  # Ingress — enforces minimum TLS 1.2/1.3 policy at the cluster boundary
+  - ingress.yaml

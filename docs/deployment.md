@@ -914,20 +914,14 @@ This is why testnet validation and thorough testing are mandatory before every m
 | Pods stuck in `Pending` | Insufficient cluster resources | Increase node count or resource limits |
 | Pod `OOMKilled` | Memory limit too low | Increase `resources.limits.memory` in deployment manifest |
 
----
+## Scoped Frontend Rollback
 
-## Workflow Concurrency & Rollout Safety
+When a frontend-only release fails while the API, indexer, webhook worker, and database remain healthy, roll back only the frontend artifact:
 
-Deployment workflows use environment-scoped GitHub Actions `concurrency` groups to prevent out-of-order deployments and race conditions:
+```bash
+bash deploy/rollback.sh --rollback-frontend <artifact_tag> [cache_target]
+```
 
-| Workflow | Concurrency Group | `cancel-in-progress` | Behavior |
-|---|---|---|---|
-| `.github/workflows/deploy-testnet.yml` | `deploy-testnet-${{ github.ref }}` | `true` | Cancels superseded testnet preview/push runs on the same ref; `verify-rollout` fails the run if any upstream job was canceled or failed so partial rollouts are never marked successful. |
-| `.github/workflows/testnet-deploy.yml` | `testnet-deployment` | `false` | Queues concurrent testnet deployments instead of interrupting an active contract/frontend deploy. |
-| `.github/workflows/promotion-pipeline.yml` | `promotion-${{ github.ref }}` | `false` | Queues concurrent promotion runs so staging and production releases are never silently interrupted. |
-
-### Partial Rollout Protection
-In `deploy-testnet.yml`, the `verify-rollout` job runs with `if: ${{ always() }}` after `deploy-contract` and `deploy-frontend`. If either job is canceled or fails, `verify-rollout` exits non-zero, ensuring a canceled run cannot leave a partial rollout marked as successful.
-
-### Automated Verification
-Run `bash tests/workflow_concurrency_test.sh` (also executed in `.github/workflows/deployment-smoke.yml`) to verify that all deployment workflows maintain their expected concurrency groups, cancellation settings, and rollout guards.
+- **Backend & DB preservation**: Only `sorobanpay-frontend` is restored; `sorobanpay-api`, `sorobanpay-indexer`, `sorobanpay-webhook-worker`, and database state remain untouched.
+- **Cache invalidation**: The procedure records cache invalidation for `index.html` and the asset manifest on the specified `cache_target` (default: `staging-cdn`) while retaining immutable hashed static assets.
+- **Verification**: Run `bash deploy/test_frontend_rollback.sh` to verify the scoped frontend rollback path and failure handling.

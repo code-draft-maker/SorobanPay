@@ -83,7 +83,7 @@ export interface DeadLetterEntry {
   lastReplayedAt?: string;
 }
 
-/** Quarantine audit entry tracking lifecycle events (#1641). */
+/** Quarantine audit entry tracking lifecycle events (#1585). */
 export interface QuarantineAuditRecord {
   action: 'quarantined' | 'replay_attempted' | 'released' | 'resolved';
   timestamp: string;
@@ -91,7 +91,7 @@ export interface QuarantineAuditRecord {
   details?: Record<string, unknown>;
 }
 
-/** Quarantined job record preserving delivery failure history and isolation (#1641). */
+/** Quarantined job record preserving delivery failure history and isolation (#1585). */
 export interface QuarantineEntry {
   job: WebhookJob;
   reason: string;
@@ -359,7 +359,7 @@ export class WebhookQueue {
     };
 
     if (updatedJob.attempts >= MAX_ATTEMPTS) {
-      // Exceeded retry policy: quarantine and dead-letter the job (#1641)
+      // Exceeded retry policy: quarantine and dead-letter the job (#1585)
       const terminalJob: WebhookJob = {
         ...failedJob,
         status: 'quarantined',
@@ -518,7 +518,7 @@ export class WebhookQueue {
     return this.store.getDeadLetter(id);
   }
 
-  // ── Quarantine operations (#1641) ─────────────────────────────────────────
+  // ── Quarantine operations (#1585) ─────────────────────────────────────────
 
   /**
    * Manually or automatically quarantine a problematic job.

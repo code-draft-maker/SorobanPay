@@ -16,8 +16,6 @@ import { useState, useCallback } from 'react';
 import { truncateAddress, formatInterval, stroopsToTokens } from '@/lib/utils';
 import { buildAndSubmitCancel } from '@/lib/cancel_builder';
 import { CopyButton } from './CopyButton';
-import { ScheduleTime } from './ScheduleTime';
-import { formatScheduleTime } from '@/lib/schedule_time';
 import {
   CONTRACT_ID,
   NETWORK_PASSPHRASE,
@@ -26,11 +24,17 @@ import {
 
 // ─── Types ─────────────────────────────────────────────────────────────────────
 
+export type MerchantNameSource = 'verified' | 'user';
+
 export interface SubscriptionCardProps {
   /** Subscriber Stellar G-address */
   subscriber: string;
   /** Merchant Stellar G-address */
   merchant: string;
+  /** Optional recognizable merchant name */
+  merchantName?: string;
+  /** Provenance of merchantName; defaults to 'user' so unverified labels never imply verification */
+  merchantNameSource?: MerchantNameSource;
   /** Token contract C-address */
   token: string;
   /** Payment amount in token's smallest unit (stroops) as BigInt */
@@ -49,12 +53,19 @@ export interface SubscriptionCardProps {
   onCancelled: (key: string) => void;
   /** Called when the cancel flow starts/ends to update isCancelling state */
   onCancelStateChange: (key: string, cancelling: boolean) => void;
+  /** Called after a subscription update is confirmed on-chain */
+  onUpdated: (key: string) => void;
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function formatDate(unixSeconds: number): string {
-  return formatScheduleTime(unixSeconds)?.localLabel ?? '—';
+  if (!unixSeconds) return '—';
+  return new Date(unixSeconds * 1000).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 function isOverdue(unixSeconds: number): boolean {
@@ -66,6 +77,8 @@ function isOverdue(unixSeconds: number): boolean {
 export default function SubscriptionCard({
   subscriber,
   merchant,
+  merchantName,
+  merchantNameSource = 'user',
   token,
   amount,
   interval,
@@ -75,11 +88,15 @@ export default function SubscriptionCard({
   cancelledAt,
   onCancelled,
   onCancelStateChange,
+  onUpdated,
 }: SubscriptionCardProps) {
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [showUpdateForm, setShowUpdateForm] = useState(false);
 
   const overdue = isOverdue(nextPayment);
+  const trimmedMerchantName = merchantName?.trim() || '';
+  const isVerifiedName = Boolean(trimmedMerchantName) && merchantNameSource === 'verified';
 
   const handleCancelClick = useCallback(() => {
     setCancelError(null);
@@ -125,7 +142,9 @@ export default function SubscriptionCard({
             Cancelled
           </span>
         </div>
-        <p className="text-sm text-gray-500 font-mono">{truncateAddress(merchant, 8)}</p>
+        <p className="text-sm text-gray-500 font-mono">
+          {trimmedMerchantName ? `${trimmedMerchantName} (${truncateAddress(merchant, 8)})` : truncateAddress(merchant, 8)}
+        </p>
       </article>
     );
   }
@@ -142,6 +161,23 @@ export default function SubscriptionCard({
             <p className="text-xs text-gray-500 uppercase tracking-wide font-semibold mb-1">
               Merchant
             </p>
+            {trimmedMerchantName && (
+              <div className="flex items-center gap-2 mb-1 min-w-0">
+                <p className="text-white text-sm font-semibold truncate" title={trimmedMerchantName}>
+                  {trimmedMerchantName}
+                </p>
+                <span
+                  className={
+                    isVerifiedName
+                      ? 'flex-shrink-0 inline-flex items-center rounded-full bg-blue-900/40 border border-blue-700/50 px-2 py-0.5 text-[11px] font-medium text-blue-300'
+                      : 'flex-shrink-0 inline-flex items-center rounded-full bg-gray-800 border border-gray-700 px-2 py-0.5 text-[11px] font-medium text-gray-300'
+                  }
+                  aria-label={isVerifiedName ? 'Verified merchant name' : 'User-provided merchant name'}
+                >
+                  {isVerifiedName ? 'Verified' : 'Saved label'}
+                </span>
+              </div>
+            )}
             <div className="flex items-center gap-1.5 min-w-0">
               <p
                 className="font-mono text-white text-sm truncate"
@@ -203,7 +239,7 @@ export default function SubscriptionCard({
                   : `Next payment: ${formatDate(nextPayment)}`
               }
             >
-              <ScheduleTime timestamp={nextPayment} />
+              {formatDate(nextPayment)}
               {overdue && (
                 <span
                   className="ml-1.5 text-xs text-yellow-400"
@@ -253,7 +289,36 @@ export default function SubscriptionCard({
             'Cancel Subscription'
           )}
         </button>
+        <button
+          type="button"
+          onClick={() => setShowUpdateForm((visible) => !visible)}
+          disabled={isCancelling}
+          className="
+            w-full mt-2 rounded-lg border border-blue-700/50 bg-blue-900/20
+            px-4 py-2.5 text-sm font-semibold text-blue-300
+            hover:bg-blue-900/40 hover:border-blue-600 hover:text-blue-200
+            disabled:opacity-50 disabled:cursor-not-allowed
+            focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
+            transition-colors
+          "
+        >
+          {showUpdateForm ? 'Close amount editor' : 'Change amount'}
+        </button>
       </article>
+
+      {showUpdateForm && (
+        <div className="mt-4">
+          <UpdateSubscriptionForm
+            initialValues={{
+              merchantAddress: merchant,
+              tokenAddress: token,
+              amount: amount.toString(),
+              interval: interval.toString(),
+            }}
+            onSuccess={() => onUpdated(subscriptionKey)}
+          />
+        </div>
+      )}
 
       {/* Confirmation dialog */}
       {showConfirm && (

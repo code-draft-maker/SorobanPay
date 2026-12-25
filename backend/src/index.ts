@@ -20,11 +20,13 @@ import { retryQueue } from './services/retryQueue';
 import { startWebhookWorker, shutdownWebhookWorker } from './services/webhookQueue'; // BE-53
 import { apiLimiter } from './middleware/rateLimiter';
 import { versionMiddleware } from './middleware/versioning';
+import { maintenanceModeMiddleware } from './middleware/maintenanceMode';
 import summariesRouter from './routes/summaries';
 import reconcileRouter from './routes/reconcile';
 import subscriptionsRouter from './routes/subscriptions';
 import webhooksRouter from './routes/webhooks';
 import notificationsRouter from './routes/notifications';
+import retriesRouter, { retryQueueAdminRouter } from './routes/retries';
 import kycRouter from './routes/kyc';
 import versionRouter from './routes/version';
 import analyticsRouter from './routes/analytics';   // FE-50 / BE-52
@@ -39,6 +41,7 @@ import { PrismaSubscriptionDB, fetchChainEventsFromDB } from './services/reconci
 import { getPrometheusMetrics } from './services/metricsService';
 import { startRetryWorker, shutdownRetryWorker } from './services/retryQueue';
 import { runTtlHealthCheck } from './services/ttlHealthMonitor'; // #1391
+import { assertCompatibleSchema } from './lib/schemaStartupCheck';
 
 // ─── Config ─────────────────────────────────────────────────────────────────
 const config = validateConfig();
@@ -48,10 +51,8 @@ const { port: PORT, rpcUrl, contractId } = config;
 const app = express();
 
 app.use(cors());
-// Explicit transport body limits (Issue #1591)
-const maxBodySize = process.env.MAX_BODY_SIZE ?? '100kb';
-app.use(express.json({ limit: maxBodySize }));
-app.use(express.urlencoded({ extended: true, limit: maxBodySize }));
+app.use(express.json());
+app.use(maintenanceModeMiddleware);
 
 // Dynamic tenant middleware
 try {
@@ -101,6 +102,7 @@ app.use('/api/v1/summaries',     summariesRouter);
 app.use('/api/v1/reconcile',     reconcileRouter);
 app.use('/api/v1/notifications', notificationsRouter);  // BE-68
 app.use('/api/v1/admin',         adminRouter);          // BE-75: admin dashboard
+app.use('/api/v1/admin',         retryQueueAdminRouter);
 app.use('/api/v1/analytics',     requireMerchant, analyticsRouter);  // FE-50: revenue analytics
 app.use('/api/v1/reports',       requireMerchant, reportsRouter);    // BE-58 / #798: payment reports export
 app.use('/api/v1/payments',      paymentsRouter);                     // #1390: CSV export
@@ -201,32 +203,30 @@ cron.schedule('* * * * *', async () => {
 });
 
 // ─── Start ───────────────────────────────────────────────────────────────────
-app.listen(PORT, () => {
-  console.log(`[server] SorobanPay backend running on port ${PORT}`);
-  if (!operatorSecret) {
-    console.warn('[scheduler] OPERATOR_SECRET not set — payment scheduler disabled.');
-  }
-  try {
-    startRetryWorker();
-  } catch (err) {
-    console.warn('[retryWorker] Could not start retry worker (Redis unavailable?):', err);
-  }
-  eventIndexer.fetchAndStoreEvents();
-});
+void assertCompatibleSchema()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`[server] SorobanPay backend running on port ${PORT}`);
+      if (!operatorSecret) {
+        console.warn('[scheduler] OPERATOR_SECRET not set — payment scheduler disabled.');
+      }
+      try {
+        startRetryWorker();
+      } catch (err) {
+        console.warn('[retryWorker] Could not start retry worker (Redis unavailable?):', err);
+      }
+      eventIndexer.fetchAndStoreEvents();
+    });
+  })
+  .catch((err) => {
+    console.error(`[startup] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  });
 
 process.on('SIGTERM', async () => {
   eventIndexer.stopPolling();   // BE-51: stop cursor-based polling
   await shutdownRetryWorker();
   process.exit(0);
 });
-
-export {
-  checkPendingMigrations,
-  runMigrationsWithLock,
-  acquireMigrationLock,
-  releaseMigrationLock,
-  MigrationLockTimeoutError,
-  type MigrationStatus,
-} from './services/migrationRunner';
 
 export default app;

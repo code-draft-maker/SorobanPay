@@ -2,73 +2,14 @@ import { Router, Request, Response } from 'express';
 import prisma from '../lib/prisma';
 import { getSubscriptionStatus } from '../services/subscriptionStateService';
 import { getRawRetries, cancelRetries } from '../services/retryQueue';
-import { idempotencyMiddleware } from '../middleware/idempotency';
 import {
   cacheGet,
   cacheSet,
   CacheKey,
   CACHE_TTL,
 } from '../lib/redis';
-import {
-  decodeCursor,
-  buildCursorWhere,
-  paginateRecords,
-  InvalidCursorError,
-} from '../utils/cursorPagination';
-import { serializeAmount } from '../utils/tokenAmount';
 
 const router = Router();
-
-router.use(idempotencyMiddleware());
-
-/**
- * POST /api/v1/subscriptions
- * Standardized subscription mutation route with idempotency support (#1583).
- */
-router.post('/', async (req: Request, res: Response): Promise<void> => {
-  const { subscriber, merchant, token, amount, intervalSec } = req.body;
-  if (!subscriber || !merchant || !token || !amount) {
-    res.status(400).json({ error: 'subscriber, merchant, token, and amount are required' });
-    return;
-  }
-
-  try {
-    const subscription = await prisma.subscription.upsert({
-      where: {
-        subscriber_merchant: {
-          subscriber,
-          merchant,
-        },
-      },
-      update: {
-        token,
-        amount: String(amount),
-        intervalSec: intervalSec ? BigInt(intervalSec) : BigInt(86400),
-        status: 'ACTIVE',
-        updatedAt: new Date(),
-      },
-      create: {
-        subscriber,
-        merchant,
-        token,
-        amount: String(amount),
-        intervalSec: intervalSec ? BigInt(intervalSec) : BigInt(86400),
-        status: 'ACTIVE',
-        nextPayment: new Date(Date.now() + (intervalSec || 86400) * 1000),
-      },
-    });
-
-    res.status(201).json({
-      success: true,
-      subscription: {
-        ...subscription,
-        intervalSec: subscription.intervalSec.toString(),
-      },
-    });
-  } catch (err: any) {
-    res.status(500).json({ error: err.message || 'Failed to create subscription' });
-  }
-});
 
 // ─── Issue #825: GET /api/v1/subscriptions ────────────────────────────────────
 // List Subscription records for the authenticated merchant.
@@ -172,65 +113,24 @@ router.get('/', async (req: Request, res: Response) => {
     Math.max(parseInt((req.query.limit as string) ?? '20', 10) || 20, 1),
     100,
   );
-  const cursorParam = req.query.cursor as string | undefined;
-
-  let decodedCursor = null;
-  if (cursorParam) {
-    try {
-      decodedCursor = decodeCursor(cursorParam);
-    } catch (err) {
-      if (err instanceof InvalidCursorError) {
-        return res.status(400).json({ error: err.message, code: 'VALIDATION_ERROR' });
-      }
-      return res.status(400).json({ error: 'Invalid cursor parameter', code: 'VALIDATION_ERROR' });
-    }
-  }
 
   try {
-    const baseWhere = {
+    const where = {
       merchant: merchantAddress,
       ...(statusParam ? { status: statusParam } : {}),
     };
 
-    if (cursorParam && decodedCursor) {
-      const cursorWhere = buildCursorWhere(decodedCursor, 'createdAt', 'id');
-      const combinedWhere = { ...baseWhere, ...cursorWhere };
-
-      const [records, total] = await prisma.$transaction([
-        prisma.subscription.findMany({
-          where: combinedWhere,
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          take: limit + 1,
-        }),
-        prisma.subscription.count({ where: baseWhere }),
-      ]);
-
-      const paginated = paginateRecords(records, limit, total);
-      // Preserve exact token amounts
-      paginated.data = paginated.data.map((item: any) => ({
-        ...item,
-        amountFormatted: serializeAmount(item.amount),
-      }));
-
-      return res.json(paginated);
-    }
-
     const [data, total] = await prisma.$transaction([
       prisma.subscription.findMany({
-        where: baseWhere,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        where,
+        orderBy: { createdAt: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
       }),
-      prisma.subscription.count({ where: baseWhere }),
+      prisma.subscription.count({ where }),
     ]);
 
-    const formattedData = data.map((item: any) => ({
-      ...item,
-      amountFormatted: serializeAmount(item.amount),
-    }));
-
-    return res.json({ data: formattedData, total, page });
+    return res.json({ data, total, page });
   } catch {
     return res.status(500).json({ error: 'Failed to fetch subscriptions' });
   }
