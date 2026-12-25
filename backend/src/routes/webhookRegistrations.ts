@@ -25,6 +25,7 @@ import * as http from 'http';
 import * as https from 'https';
 import prisma from '../lib/prisma';
 import { requireMerchant } from '../middleware/merchantAuth';
+import { encryptWebhookSecret, validateWebhookDestination } from '../services/webhookSecurity';
 
 const router = Router();
 
@@ -69,6 +70,9 @@ export function checkUrlReachable(url: string): Promise<boolean> {
       clearTimeout(timeout);
       resolve(false);
       return;
+    }
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      clearTimeout(timeout); resolve(false); return;
     }
 
     const isHttps = parsed.protocol === 'https:';
@@ -131,6 +135,11 @@ router.post('/', requireMerchant, async (req: Request, res: Response): Promise<v
 
   const { url, events, active } = parsed.data;
 
+  if (!(await validateWebhookDestination(url))) {
+    res.status(400).json({ error: 'Webhook URL must resolve only to public addresses', code: 'WEBHOOK_DESTINATION_NOT_ALLOWED' });
+    return;
+  }
+
   // Validate URL reachability via HEAD request
   const reachable = await checkUrlReachable(url);
   if (!reachable) {
@@ -154,7 +163,7 @@ router.post('/', requireMerchant, async (req: Request, res: Response): Promise<v
         url,
         events: events.join(','),
         active,
-        secret,
+        secret: encryptWebhookSecret(secret),
       },
     });
 

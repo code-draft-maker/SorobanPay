@@ -2,6 +2,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import prisma from '../lib/prisma';
 import { getTracer, withSpan, SpanKind } from '../lib/tracing';
 import { enqueueWebhookDelivery, getWebhookQueue } from './webhookQueue'; // BE-53
+import { decryptWebhookSecret, validateWebhookDestination } from './webhookSecurity';
 
 export type WebhookEventType = 'payment.executed' | 'payment.failed' | 'subscription.cancelled';
 export type WebhookSchemaVersion = 'v1' | 'v2';
@@ -213,8 +214,8 @@ async function deliverWithRetry(
         };
 
         // Add HMAC signature if the endpoint has a secret configured.
-        if (endpoint.secret) {
-          headers['X-SorobanPay-Signature'] = signPayload(body, endpoint.secret);
+        if (signingSecret) {
+          headers['X-SorobanPay-Signature'] = signPayload(body, signingSecret);
         }
 
         try {
@@ -222,6 +223,7 @@ async function deliverWithRetry(
             method: 'POST',
             headers,
             body,
+            redirect: 'manual',
             signal: AbortSignal.timeout(10_000),
           });
 

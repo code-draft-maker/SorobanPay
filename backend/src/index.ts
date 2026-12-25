@@ -129,6 +129,9 @@ app.use('/api', versionRouter);
 // ─── Services ────────────────────────────────────────────────────────────────
 const networkPassphrase = process.env.NETWORK_PASSPHRASE ?? 'Test SDF Network ; September 2015';
 const eventIndexer      = new EventIndexer(rpcUrl, contractId);
+app.get('/api/v1/operations/indexer', (_req, res) => {
+  res.json({ indexer: eventIndexer.getOperationalStatus() });
+});
 const summaryGenerator  = new PayoutSummaryGenerator();
 
 const operatorSecret = process.env.OPERATOR_SECRET;
