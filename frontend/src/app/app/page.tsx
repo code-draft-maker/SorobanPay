@@ -196,6 +196,8 @@ export default function AppPage() {
           )}
         </div>
 
+        <ContractFooter publicKey={publicKey} />
+
         {/* ── Subscription form section ───────────────────────────────────── */}
         <section
           id={SECTION_IDS.subscriptionForm}
@@ -238,9 +240,6 @@ export default function AppPage() {
             </div>
           )}
         </section>
-
-        {/* Contract footer — links to explorer */}
-        <ContractFooter />
 
         {/* ── Payment history section ─────────────────────────────────────── */}
         {publicKey && (

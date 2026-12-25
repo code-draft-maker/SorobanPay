@@ -30,6 +30,7 @@ import { useMerchantSubscriptions } from '@/hooks/useMerchantSubscriptions';
 import MerchantSubscriptionsTable, {
   type RowResult,
 } from '@/components/MerchantSubscriptionsTable';
+import ContractFooter from '@/components/ContractFooter';
 import {
   buildAndSubmitExecutePayment,
   buildAndSubmitBatchExecutePayment,
@@ -361,6 +362,8 @@ export default function MerchantPage() {
           </div>
         )}
       </div>
+
+      <ContractFooter publicKey={publicKey} />
 
       {/* ── Wallet required notice ─────────────────────────────────────── */}
       {!publicKey && (
