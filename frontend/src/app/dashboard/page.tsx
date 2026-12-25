@@ -168,6 +168,10 @@ export default function DashboardPage() {
     [_updateSubscription],
   );
 
+  const handleUpdated = useCallback(() => {
+    refetch();
+  }, [refetch]);
+
   // Active subscriptions: not yet optimistically cancelled
   const visibleSubscriptions = subscriptions.filter(
     (s) => s.cancelledAt === null || s.isCancelling,
@@ -335,6 +339,7 @@ export default function DashboardPage() {
                     cancelledAt={sub.cancelledAt}
                     onCancelled={handleCancelled}
                     onCancelStateChange={handleCancelStateChange}
+                    onUpdated={handleUpdated}
                   />
                 </li>
               ))}

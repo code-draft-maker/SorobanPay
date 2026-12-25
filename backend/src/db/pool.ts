@@ -1,4 +1,13 @@
 import { Pool, PoolClient } from 'pg';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import logger from '../lib/logger';
+
+const routeContext = new AsyncLocalStorage<string>();
+const SLOW_OPERATION_MS = 500;
+
+export function withDatabaseRoute<T>(route: string, operation: () => Promise<T>): Promise<T> {
+  return routeContext.run(route.slice(0, 80), operation);
+}
 
 // ---------------------------------------------------------------------------
 // Connection pool configuration
@@ -61,6 +70,7 @@ export function getPool(): Pool {
 export async function withTransaction<T>(
   fn: (client: PoolClient) => Promise<T>,
 ): Promise<T> {
+  const started = Date.now();
   const client = await getPool().connect();
   try {
     await client.query('BEGIN');
@@ -72,6 +82,10 @@ export async function withTransaction<T>(
     throw err;
   } finally {
     client.release();
+    const durationMs = Date.now() - started;
+    if (durationMs >= SLOW_OPERATION_MS) {
+      logger.warn({ event: 'database.slow_operation', route: routeContext.getStore() ?? 'unclassified', queryClass: 'transaction', durationMs });
+    }
   }
 }
 

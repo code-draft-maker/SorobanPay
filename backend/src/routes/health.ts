@@ -13,10 +13,34 @@
 import { Router, Request, Response } from 'express';
 import { rpc, xdr } from '@stellar/stellar-sdk';
 import { DEFAULT_VERSION } from '../middleware/versioning';
+import { getPool } from '../db/pool';
+
+async function within<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return Promise.race([promise, new Promise<T>((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs))]);
+}
 
 export function buildHealthRouter(rpcUrl: string, contractId: string): Router {
   const router = Router();
   const server = new rpc.Server(rpcUrl);
+
+  router.get('/live', (_req: Request, res: Response) => {
+    res.status(200).json({ status: 'ok', check: 'liveness' });
+  });
+
+  router.get('/ready', async (_req: Request, res: Response) => {
+    const checks: Record<string, 'ok' | 'error'> = { database: 'error', rpc: 'error', contract: 'error' };
+    try { await within(getPool().query('SELECT 1'), 2_000); checks.database = 'ok'; } catch { /* safe status only */ }
+    try { await within(server.getHealth(), 2_000); checks.rpc = 'ok'; } catch { /* safe status only */ }
+    if (checks.rpc === 'ok') {
+      try { await within(server.getContractData(contractId, xdr.ScVal.scvLedgerKeyContractInstance()), 2_000); checks.contract = 'ok'; }
+      catch (err) {
+        const message = (err as Error).message ?? '';
+        if (message.includes('not found') || message.includes('entryNotFound')) checks.contract = 'ok';
+      }
+    }
+    const ready = Object.values(checks).every((value) => value === 'ok');
+    res.status(ready ? 200 : 503).json({ status: ready ? 'ready' : 'not_ready', checks });
+  });
 
   /**
    * @openapi

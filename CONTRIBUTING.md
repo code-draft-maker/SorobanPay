@@ -6,6 +6,7 @@ Thank you for your interest in contributing! This guide covers development setup
 
 ## Table of Contents
 
+0. [Quick Start: Your First Small Contribution](#0-quick-start-your-first-small-contribution)
 1. [Code of Conduct](#1-code-of-conduct)
 2. [Development Environment Setup](#2-development-setup)
 3. [Code Style Guide (Rust + TypeScript)](#3-code-conventions)
@@ -14,6 +15,27 @@ Thank you for your interest in contributing! This guide covers development setup
 6. [Issue Templates & Triage Guide](#6-issue-triage-guide)
 7. [Security Vulnerability Reporting](#7-security-vulnerability-reporting)
 8. [Labels Reference](#8-labels-reference)
+
+---
+
+## 0. Quick Start: Your First Small Contribution
+
+If you are making a single small change (such as a documentation fix, a small bug fix, or a focused test), follow this shortest path from clone to PR:
+
+1. **Pick your area and install only what you need** (see [Development Environment Setup](#2-development-setup) for versions):
+   - **Contract (`contracts/`):** Rust + `wasm32-unknown-unknown` + Stellar CLI
+   - **Backend (`backend/`):** Node.js ≥ 18 + PostgreSQL ≥ 14
+   - **Frontend (`frontend/`):** Node.js ≥ 18
+2. **Create a branch** from `main` (e.g. `fix/short-description` or `docs/short-description`).
+3. **Make your change** and keep it focused:
+   - Keep the Soroban contract as the source of truth for on-chain state.
+   - Preserve existing API and wallet safety guarantees, and never log secrets or personally identifying data.
+   - Add or update a focused test covering the happy path and any relevant boundary or failure case.
+4. **Run the smallest relevant local checks:**
+   - **Contract:** `make test` (and `cargo fmt --check` for formatting)
+   - **Backend:** `cd backend && npx tsc --noEmit && npm test`
+   - **Frontend:** `cd frontend && npm run type-check && npm test`
+5. **Open a PR:** Use a clear title, reference the issue (`Closes #<id>`), and verify all CI formatting and test checks pass.
 
 ---
 
@@ -390,17 +412,21 @@ add stuff to the frontend    (not imperative, no type)
 
 ## 7. Security Vulnerability Reporting
 
-**Do not open a public GitHub issue for security vulnerabilities.**
+**Do not open a public GitHub issue or pull request for security vulnerabilities.**
 
-Use **GitHub Security Advisories**:
+Public bug reports (e.g. UI defects, harmless error responses) belong in [GitHub Issues](https://github.com/Chrisland58/SorobanPay/issues), and user support requests belong in [GitHub Discussions](https://github.com/Chrisland58/SorobanPay/discussions).
 
-1. Repository → **Security** → **Advisories** → **New draft security advisory**.
-2. Include: affected component, description, reproduction steps, impact, and suggested mitigations.
-3. Submit — it is private and visible only to you and the maintainers.
+For security vulnerabilities (authorization bypasses, reentrancy, secret leakage, or fund risks), report privately via:
 
-You will receive acknowledgement within **72 hours**. We coordinate disclosure within **90 days** of the initial report (shorter for critical issues). Responsible disclosers are credited in release notes.
+1. **GitHub Security Advisories (Preferred)**: Repository → **Security** → **Advisories** → **New draft security advisory** (Acknowledgment ≤ 24h).
+2. **Encrypted Email**: `security@sorobanpay.org` (PGP: `0x4A6B8F9C2D1E5A7B`) (Acknowledgment ≤ 48h).
 
-Full policy: [docs/security.md](docs/security.md#8-security-disclosure-policy).
+We coordinate disclosure within **90 days** (faster for Critical severity). Responsible researchers are credited in release notes and public security advisories (GHSA).
+
+See our authoritative policies:
+- [SECURITY.md](SECURITY.md)
+- [docs/security-reporting-and-vulnerability-response-policy.md](docs/security-reporting-and-vulnerability-response-policy.md)
+- [docs/security.md](docs/security.md)
 
 ---
 
@@ -440,3 +466,7 @@ SorobanPay uses [`next-intl`](https://next-intl-docs.vercel.app/) for internatio
 4. **Test**:
    Verify that the language selector in the header switches to your new language and that layout direction matches (LTR or RTL).
 
+
+## GitHub Actions Pinning
+
+All third-party GitHub Actions in `.github/workflows/*.yml` must be pinned to a full-length 40-character commit SHA with a trailing version comment (e.g., `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4`). Automated monthly updates are configured in `.github/dependabot.yml` (`github-actions` ecosystem).

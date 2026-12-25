@@ -199,6 +199,7 @@ Failed transactions still consume fees for work performed up to the point of fai
 **SorobanPay's TTL management:**
 - Every \`subscribe\` and successful \`execute_payment\` call extends the TTL to ~365 days.
 - A subscription that goes a full year without a successful payment will expire naturally.
+- The UI cannot renew contract storage on its own; extending TTL requires signing and submitting an authorized on-chain transaction (\`execute_payment\` or \`subscribe\`).
 
 **If a subscription expires:**
 - \`execute_payment\` returns \`NoActiveSubscription\` (error 4).

@@ -284,6 +284,17 @@ The backend is **read-only with respect to the chain**. It never submits transac
 - It does not hold Stellar keypairs (unless `OPERATOR_SECRET` is set for the optional scheduler).
 - It is not required for the contract to function — subscriptions work without any backend deployed.
 
+### Optional PaymentScheduler Responsibilities & Safeguards
+
+The `PaymentScheduler` is an **opt-in** exception to the backend's read-only indexing model:
+
+- **Enabling key:** Controlled exclusively by `OPERATOR_SECRET` (a Stellar keypair secret). If `OPERATOR_SECRET` is unset or omitted, the scheduler is disabled.
+- **Permitted transactions:** When enabled, `PaymentScheduler` only submits `execute_payment` transactions for due subscriptions. The smart contract remains the source of truth and enforces all on-chain invariants (time-locks, balances, and subscription status).
+- **User-authorized actions:** Creating subscriptions (`subscribe`), cancelling (`cancel_subscription`), pausing/resuming, and any other wallet-signed state changes remain strictly user-authorized via Freighter on the frontend.
+- **Disabling and verification:**
+  - **Disable:** Omit or unset `OPERATOR_SECRET` in the backend environment and restart the service.
+  - **Verify:** Check startup logs for `[scheduler] OPERATOR_SECRET not set — payment scheduler disabled.` (and `[retry] OPERATOR_SECRET not set — automated payment retries disabled.`), and confirm no `execute_payment` transactions are submitted by the backend. Never log `OPERATOR_SECRET` or subscriber PII.
+
 ---
 
 ## 5. Inter-Service Communication
