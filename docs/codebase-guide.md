@@ -144,3 +144,7 @@ make build TARGET_TRIPLE=x86_64-unknown-linux-gnu PROFILE=debug   # native debug
 | Change how transactions are built or signed | `frontend/src/lib/transaction_builder.ts` |
 | Deploy to mainnet | `STELLAR_NETWORK=mainnet STELLAR_IDENTITY=<id> bash deploy/deploy.sh` |
 | Add a new Makefile target | Add a `.PHONY` entry and recipe to `Makefile` |
+
+### Subscription Collection Date Preview
+
+`SubscriptionSummary` (`frontend/src/components/SubscriptionSummary.tsx`) previews the next scheduled collection date in the user's selected local time zone alongside the on-chain interval semantics. It delegates formatting, IANA time zone resolution, and daylight-saving time (DST) boundary handling to `ScheduleTime` and `formatScheduleTime` (`frontend/src/lib/schedule_time.ts`), while keeping the contract's duration-based interval as the source of truth.

@@ -53,3 +53,4 @@ In multi-account Web3 environments, a user may switch accounts in the browser ex
 
 - **Unit / Component Test**: [frontend/src/components/SubscriptionForm.account-switch.test.tsx](../frontend/src/components/SubscriptionForm.account-switch.test.tsx) validates abort controller signaling and stale promise discard.
 - **Browser-Level Test**: [frontend/e2e/11-account-switch-recovery.spec.ts](../frontend/e2e/11-account-switch-recovery.spec.ts) validates browser extension postMessage protocol handling with `switchFreighterAccountInPage`.
+- **Subscriber Recovery Checklist**: [Wallet Recovery Checklist (Account & Network Changes)](./wallet-recovery-checklist.md) documents step-by-step recovery for account switches, network mismatches, and pending transactions.

@@ -7,6 +7,10 @@
 
 import React, { useState } from 'react';
 import { NETWORK_NAME, CONTRACT_ID, RPC_URL } from '@/constants/network';
+import {
+  getLastWalletDiagnostic,
+  type PrivacySafeWalletDiagnostic,
+} from '@/lib/wallet_operation_fallbacks';
 
 export interface DiagnosticsMetadata {
   appVersion: string;
@@ -16,6 +20,8 @@ export interface DiagnosticsMetadata {
   rpcEndpoint: string;
   connectedWalletAddress: string | null;
   timestamp: string;
+  /** Most recent sanitized unsupported wallet operation diagnostic, if any (#1789). */
+  lastUnsupportedWalletOperation?: PrivacySafeWalletDiagnostic;
 }
 
 export function buildSanitizedDiagnostics(
@@ -32,6 +38,8 @@ export function buildSanitizedDiagnostics(
   // Sanitize RPC endpoint (strip any embedded auth credentials)
   const sanitizedRpc = RPC_URL.replace(/(https?:\/\/)([^:@\s]+):([^:@\s]+)@/, '$1***:***@');
 
+  const lastWalletDiagnostic = getLastWalletDiagnostic();
+
   return {
     appVersion: process.env.NEXT_PUBLIC_APP_VERSION || '1.0.0',
     browserSummary: browser,
@@ -40,6 +48,7 @@ export function buildSanitizedDiagnostics(
     rpcEndpoint: sanitizedRpc,
     connectedWalletAddress: connectedAddress ? `${connectedAddress.slice(0, 6)}...${connectedAddress.slice(-6)}` : null,
     timestamp: new Date().toISOString(),
+    ...(lastWalletDiagnostic ? { lastUnsupportedWalletOperation: lastWalletDiagnostic } : {}),
   };
 }
 

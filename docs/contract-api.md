@@ -1,5 +1,7 @@
 # Contract API Reference
 
+> **New to Rust integration?** See the [Rust Integration Quickstart](./rust-integration-quickstart.md) for a minimal, reproducible example using the pinned `soroban-sdk`.
+
 Full reference for all `SubscriptionProtocol` entry points, types, and error codes.
 
 **Contract version:** `1.0.0`  

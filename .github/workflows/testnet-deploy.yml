@@ -156,66 +156,15 @@ jobs:
             contract-id.txt
           retention-days: 90
 
-      # ── 8. Smoke tests against deployed frontend ──────────────────────────
-      - name: Run smoke tests
+      # ── 8. Automated testnet deployment health gate ───────────────────────
+      - name: Run testnet health gate
         env:
           CONTRACT_ID: ${{ steps.deploy.outputs.contract-id }}
-          FRONTEND_URL: ${{ steps.vercel.outputs.vercel-url }}
-        run: |
-          set -euo pipefail
-          SMOKE_URL="${FRONTEND_URL}"
-          if [ -z "$SMOKE_URL" ] && [ -n "${{ secrets.FRONTEND_SMOKE_URL }}" ]; then
-            SMOKE_URL="${{ secrets.FRONTEND_SMOKE_URL }}"
-          fi
-
-          if [ -z "$SMOKE_URL" ]; then
-            echo "::warning::No frontend URL available — skipping smoke tests"
-            exit 0
-          fi
-
-          echo "Smoke testing frontend at: $SMOKE_URL"
-
-          # 1. Verify the page loads and returns 200
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$SMOKE_URL")
-          if [ "$HTTP_STATUS" != "200" ]; then
-            echo "::error::Frontend returned HTTP $HTTP_STATUS (expected 200)"
-            exit 1
-          fi
-          echo "✅ Frontend reachable (HTTP 200)"
-
-          # 2. Verify contract ID is injected into the page
-          PAGE_CONTENT=$(curl -s "$SMOKE_URL")
-          if ! echo "$PAGE_CONTENT" | grep -q "$CONTRACT_ID"; then
-            echo "::error::Contract ID not found in frontend page source"
-            exit 1
-          fi
-          echo "✅ Contract ID present in frontend"
-
-          # 3. Verify the contract exists on testnet via RPC
-          CONTRACT_CHECK=$(stellar contract invoke \
-            --id "$CONTRACT_ID" \
-            --source alice \
-            --network testnet \
-            --simulate-only \
-            -- subscribe \
-            --subscriber GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA \
-            --merchant   GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB \
-            --token      CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC \
-            --amount     1 \
-            --interval   86400 2>&1 || true)
-          echo "Contract simulation result: $CONTRACT_CHECK"
-          # The simulation will fail with a validation error, but the contract
-          # must be reachable — "not found" means deployment failed.
-          if echo "$CONTRACT_CHECK" | grep -qi "not found\|contract not found"; then
-            echo "::error::Contract not found on testnet"
-            exit 1
-          fi
-          echo "✅ Contract reachable on testnet"
-
-          echo ""
-          echo "=== Smoke tests passed ==="
-          echo "Contract ID: $CONTRACT_ID"
-          echo "Frontend URL: $SMOKE_URL"
+          FRONTEND_URL: ${{ steps.vercel.outputs.vercel-url || secrets.FRONTEND_SMOKE_URL }}
+          BACKEND_HEALTH_URL: ${{ secrets.BACKEND_HEALTH_URL }}
+          RPC_URL: https://soroban-testnet.stellar.org
+          NETWORK_PASSPHRASE: Test SDF Network ; September 2015
+        run: bash scripts/testnet-health-gate.sh
 
       - name: Deployment summary
         if: always()

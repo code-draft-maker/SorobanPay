@@ -24,6 +24,8 @@
  * Issue #45 — Add a centralized error enum for backend failures
  */
 
+import { mapUnsupportedWalletOperation } from './wallet_operation_fallbacks';
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface MappedError {
@@ -528,6 +530,18 @@ export function mapError(err: unknown): MappedError {
     );
     const mapped = CONTRACT_ERROR_MAP[code];
     if (mapped) return mapped;
+  }
+
+  // 1b. Unsupported wallet provider operations (Issue #1789):
+  //     Return actionable explanation + supported alternative without exposing
+  //     raw provider error strings in user-facing copy.
+  const unsupportedWallet = mapUnsupportedWalletOperation(err);
+  if (unsupportedWallet) {
+    return {
+      message: unsupportedWallet.explanation,
+      action: unsupportedWallet.supportedAlternative,
+      docsUrl: unsupportedWallet.docsUrl,
+    };
   }
 
   // 2. Pattern-match the raw message string

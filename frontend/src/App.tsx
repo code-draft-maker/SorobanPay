@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import CssBaseline from '@mui/material/CssBaseline';
 import ErrorBoundary from './components/ErrorBoundary';
+import { NetworkStatusIndicator } from './components/NetworkStatusIndicator';
 import { SubscriptionForm } from './components/SubscriptionForm';
 import { TransactionBuilder } from './lib/transaction_builder';
 import { TransactionActivityProvider } from './context/TransactionActivityContext';
@@ -25,18 +26,17 @@ function App() {
         <ThemeProvider theme={theme}>
             <CssBaseline />
             <ErrorBoundary>
-                <TransactionActivityProvider>
-                    <BrowserRouter>
-                        <div className="mx-auto max-w-4xl px-4 pt-4">
-                            <TransactionActivityCenter />
-                        </div>
-                        <Routes>
-                            <Route path="/" element={<SubscriptionForm />} />
-                            <Route path="/subscribe" element={<SubscriptionForm />} />
-                            <Route path="/transactions" element={<TransactionBuilder />} />
-                        </Routes>
-                    </BrowserRouter>
-                </TransactionActivityProvider>
+                <BrowserRouter>
+                    <header className="w-full border-b border-gray-200 px-4 py-2 flex items-center justify-between">
+                        <span className="font-semibold text-sm">SorobanPay</span>
+                        <NetworkStatusIndicator />
+                    </header>
+                    <Routes>
+                        <Route path="/" element={<SubscriptionForm />} />
+                        <Route path="/subscribe" element={<SubscriptionForm />} />
+                        <Route path="/transactions" element={<TransactionBuilder />} />
+                    </Routes>
+                </BrowserRouter>
             </ErrorBoundary>
         </ThemeProvider>
     );

@@ -52,6 +52,9 @@ never modifies the subscription state** — `next_payment` is not advanced and
 the subscription remains active and collectable. This means every failure mode
 listed below is safe to retry once the underlying cause is resolved.
 
+> For HTTP backend API mutation retries and `Idempotency-Key` usage, see
+> [Idempotent Retry Patterns for API Mutations](./api-cookbook.md#idempotent-retry-patterns-for-api-mutations).
+
 ---
 
 ## Failure taxonomy

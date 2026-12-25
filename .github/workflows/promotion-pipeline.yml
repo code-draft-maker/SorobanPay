@@ -124,6 +124,14 @@ jobs:
 
       - name: Write artifact manifest
         run: |
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          RUSTC_VERSION="$(rustc --version | tr -d '\n')"
+          CARGO_VERSION="$(cargo --version | tr -d '\n')"
+          NODE_VERSION="$(node --version | tr -d '\n')"
+          NPM_VERSION="$(npm --version | tr -d '\n')"
+          CARGO_LOCK_SHA="$(sha256sum contracts/Cargo.lock | awk '{print $1}')"
+          FRONTEND_LOCK_SHA="$(sha256sum frontend/package-lock.json | awk '{print $1}')"
+          BACKEND_LOCK_SHA="$(sha256sum backend/package-lock.json | awk '{print $1}')"
           cat > artifact-manifest.json << EOF
           {
             "artifact_id": "${{ steps.meta.outputs.artifact_id }}",
@@ -131,6 +139,19 @@ jobs:
             "build_time": "${{ steps.meta.outputs.build_time }}",
             "git_ref": "${{ github.ref }}",
             "workflow_run_id": "${{ github.run_id }}",
+            "build_workflow": "${{ github.workflow_ref }}",
+            "toolchain": {
+              "rustc": "${RUSTC_VERSION}",
+              "cargo": "${CARGO_VERSION}",
+              "node": "${NODE_VERSION}",
+              "npm": "${NPM_VERSION}"
+            },
+            "build_inputs": {
+              "source_date_epoch": "${SOURCE_DATE_EPOCH}",
+              "cargo_lock_sha256": "${CARGO_LOCK_SHA}",
+              "frontend_lock_sha256": "${FRONTEND_LOCK_SHA}",
+              "backend_lock_sha256": "${BACKEND_LOCK_SHA}"
+            },
             "contract_wasm": "contracts/target/wasm32-unknown-unknown/release/soroban_subscription_contract.wasm",
             "frontend_build": "frontend/.next"
           }

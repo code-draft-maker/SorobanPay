@@ -78,6 +78,7 @@ import { useAddressBook } from "@/hooks/useAddressBook";
 import { AddressBookModal } from "@/components/AddressBookModal";
 import { AddressDisplay } from "@/components/AddressDisplay";// ─── Types ────────────────────────────────────────────────────────────────────
 import { TransactionProgressIndicator } from "@/components/TransactionProgressIndicator";
+import { saveSubmittedTransaction } from "@/lib/saved_transaction";
 
 interface SuccessData {
   txHash: string;
@@ -1834,6 +1835,12 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
       setIsSubmitting(false);
       setIsConfirming(true);
       setConfirmingTxHash(txHash);
+      saveSubmittedTransaction({
+        hash: txHash,
+        account: publicKey,
+        networkPassphrase: NETWORK_PASSPHRASE,
+        networkName: NETWORK_NAME,
+      });
       cancelPollingRef.current = startPolling(txHash, server);
     } catch (err) {
       if (!isCurrentSubmitAttempt(attempt)) return;
@@ -1934,6 +1941,12 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
       setIsConfirming(true);
 
       // Phase 2: poll for confirmation (handled by useTransactionPoller callbacks above)
+      saveSubmittedTransaction({
+        hash: txHash,
+        account: publicKey,
+        networkPassphrase: NETWORK_PASSPHRASE,
+        networkName: NETWORK_NAME,
+      });
       cancelPollingRef.current = startPolling(txHash, server);
     } catch (err) {
       if (!isCurrentSubmitAttempt(attempt)) return;

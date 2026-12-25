@@ -426,6 +426,7 @@ describe('retryable flags by category', () => {
       submission_failed:    'Transaction submission failed: unknown error',
       confirmation_timeout: 'Transaction confirmation timeout after 60 seconds. Hash: abc',
       signing_rejected:     'User declined',
+      unsupported_wallet_operation: 'Method signAuthEntry is not supported',
       wrong_network:        'Wrong network',
       network_error:        'Failed to fetch',
       unknown:              'something completely unrecognised xyz123',
@@ -447,6 +448,7 @@ describe('retryable flags by category', () => {
       submission_failed:    'Transaction submission failed: unknown error',
       confirmation_timeout: 'Transaction confirmation timeout after 60 seconds. Hash: abc',
       signing_rejected:     'User declined',
+      unsupported_wallet_operation: 'Method signAuthEntry is not supported',
       wrong_network:        'Wrong network',
       network_error:        'Failed to fetch',
       unknown:              'something completely unrecognised xyz123',
@@ -666,5 +668,25 @@ describe('sanitizeSensitiveDetails – Sensitive payloads and provider detail re
     expect(state.diagnosticContext.sanitizedDetail).not.toContain('p@ssword');
     expect(state.diagnosticContext.sanitizedDetail).not.toContain('supersecret');
     expect(state.diagnosticContext.sanitizedDetail).toContain('https://***:***@rpc.private.net?token=[REDACTED]');
+  });
+});
+
+describe('unsupported wallet operations (#1789)', () => {
+  it('maps unsupported provider methods to explanation + supported alternative with sanitized raw error', () => {
+    const secret = 'S' + 'Z'.repeat(55);
+    const errObj = new Error(`Transaction signing failed: signAuthEntry is not supported (${secret})`);
+    const result = normalizeRpcError(errObj);
+
+    expect(result.category).toBe('unsupported_wallet_operation');
+    expect(result.retryable).toBe(false);
+    expect(result.summary).toMatch(/authorization-entry signing/i);
+    expect(result.action).toMatch(/freighter|transaction envelope/i);
+    // Raw provider error and secrets never leak into user-facing summary/action
+    expect(result.summary).not.toContain('signAuthEntry');
+    expect(result.summary).not.toContain(secret);
+    expect(result.action).not.toContain(secret);
+    // Sanitized error retained in diagnostics only
+    expect(result.rawMessage).not.toContain(secret);
+    expect(result.rawMessage).toContain('[SECRET_KEY_REDACTED]');
   });
 });
