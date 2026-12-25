@@ -3,6 +3,16 @@
 This directory contains Kubernetes manifests for deploying SorobanPay backend
 services to a cluster.
 
+## Ingress Minimum TLS Policy
+
+`ingress.yaml` enforces a minimum TLS 1.2 baseline at the `ingress-nginx` boundary:
+
+- **Supported protocols**: `TLSv1.2` and `TLSv1.3` (`nginx.ingress.kubernetes.io/ssl-protocols: "TLSv1.2 TLSv1.3"`).
+- **Rejected protocols**: `SSLv2`, `SSLv3`, `TLSv1.0`, and `TLSv1.1` are rejected.
+- **HTTPS enforcement**: `ssl-redirect` and `force-ssl-redirect` are enabled.
+- **Compatibility impact**: Clients or webhook callers restricted to TLS 1.0/1.1 or SSLv3 will fail the TLS handshake at the ingress boundary and must upgrade to TLS 1.2+.
+- **Validation**: Run `bash deploy/test_ingress_tls_policy.sh` (also enforced in CI via `.github/workflows/ingress-tls-policy.yml`).
+
 ## Network Policies (issue #1441)
 
 [NetworkPolicy](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
@@ -270,3 +280,18 @@ When `REDIS_URL` is unset:
 | `redis-config.yaml` | ConfigMap with redis.conf for caching |
 | `redis-service.yaml` | Redis ClusterIP + headless Services |
 | `redis-statefulset.yaml` | Redis StatefulSet with PVC, probes, resource limits |
+
+## Verifying Container Image Signatures Before Rollout
+
+Before applying or rolling out updated Kubernetes workloads, verify that the target image is pinned to an immutable `sha256` digest, signed by an approved GitHub Actions workflow identity via Cosign, and (optionally) backed by GitHub build provenance:
+
+```bash
+./scripts/verify-k8s-image-signature.sh \
+  --image "ghcr.io/chrisland58/sorobanpay-api@sha256:<digest>" \
+  --expected-digest "sha256:<digest>" \
+  --identity "^https://github\.com/Chrisland58/SorobanPay/\.github/workflows/.*" \
+  --repo "Chrisland58/SorobanPay" \
+  --require-provenance
+```
+
+Unsigned images, unpinned tags, or mismatched digests are rejected with a non-zero exit code.

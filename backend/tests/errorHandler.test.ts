@@ -43,6 +43,7 @@ describe('errorHandler middleware (#1074)', () => {
       expect(res.body.error).toBe('Merchant address is missing');
       expect(typeof res.body.correlationId).toBe('string');
       expect(res.body.correlationId.length).toBeGreaterThan(0);
+      expect(res.body).toMatchObject({ type: 'about:blank', title: 'VALIDATION_ERROR', status: 400, detail: 'Merchant address is missing' });
     });
 
     it('serializes AppError 401 UNAUTHORIZED', async () => {

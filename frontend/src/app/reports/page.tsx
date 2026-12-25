@@ -8,8 +8,8 @@
  * Features:
  *  - Date range picker (from / to) plus a status filter (all / success / failed)
  *  - Payment table loaded from the backend, paginated via limit/offset
- *  - CSV export button that opens the same endpoint with format=csv, so the
- *    browser streams and downloads the file directly (no buffering client-side)
+ *  - CSV export uses the same filters and authenticated API endpoint; supported
+ *    browsers stream large downloads directly to a user-selected file
  *  - Loading, empty, error, and wallet-disconnected states, matching the
  *    conventions used on /history and /admin
  *
@@ -17,10 +17,11 @@
  * convention as /merchant and /dashboard.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useWallet } from '@/hooks/useWallet';
-import { NETWORK_NAME } from '@/constants/network';
+import { NETWORK_NAME, NETWORK_PASSPHRASE } from '@/constants/network';
+import { signTx } from '@/lib/wallet_manager';
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -45,7 +46,7 @@ const PAGE_SIZE = 50;
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-/** Build the /api/v1/reports query string shared by the JSON fetch and the CSV link. */
+/** Build the /api/v1/reports query string shared by report fetch and CSV export. */
 function buildReportUrl(params: {
   merchant: string;
   from: string;
@@ -65,6 +66,10 @@ function buildReportUrl(params: {
   if (params.from) qs.set('from', params.from);
   if (params.to) qs.set('to', params.to);
   return `${API_BASE}/api/v1/reports?${qs.toString()}`;
+}
+
+function reportError(status: number): Error {
+  return new Error(`Report request failed (HTTP ${status}).`);
 }
 
 function shortHash(value: string, lead = 6, tail = 4): string {
@@ -103,10 +108,65 @@ export default function ReportsPage() {
   const [hasMore, setHasMore] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [isAuthorizing, setIsAuthorizing] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const authorizationAddress = useRef(publicKey);
+
+  useEffect(() => {
+    authorizationAddress.current = publicKey;
+    setAuthToken(null);
+    setRows([]);
+    setOffset(0);
+    setHasMore(false);
+  }, [publicKey]);
+
+  const authorizeReports = useCallback(async () => {
+    if (!publicKey) return;
+    const account = publicKey;
+    setIsAuthorizing(true);
+    setError(null);
+    try {
+      const challengeResponse = await fetch(
+        `${API_BASE}/api/v1/auth/challenge?account=${encodeURIComponent(account)}`,
+      );
+      if (!challengeResponse.ok) throw reportError(challengeResponse.status);
+      const challenge = (await challengeResponse.json()) as {
+        transaction: string;
+        network_passphrase: string;
+      };
+      if (!challenge.transaction || challenge.network_passphrase !== NETWORK_PASSPHRASE) {
+        throw new Error('The reports API returned a challenge for a different Stellar network.');
+      }
+
+      const signedTransaction = await signTx(
+        challenge.transaction,
+        NETWORK_PASSPHRASE,
+        account,
+      );
+      const tokenResponse = await fetch(`${API_BASE}/api/v1/auth/token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transaction: signedTransaction }),
+      });
+      if (!tokenResponse.ok) throw reportError(tokenResponse.status);
+      const tokenResult = (await tokenResponse.json()) as { token?: string };
+      if (!tokenResult.token) throw new Error('The reports API did not return an access token.');
+      if (authorizationAddress.current !== account) {
+        throw new Error('The connected wallet changed during authorization. Please try again.');
+      }
+
+      setAuthToken(tokenResult.token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not authorize payment reports.');
+    } finally {
+      setIsAuthorizing(false);
+    }
+  }, [publicKey]);
 
   const fetchPage = useCallback(
     async (nextOffset: number, replace: boolean) => {
-      if (!publicKey) return;
+      if (!publicKey || !authToken) return;
       setIsLoading(true);
       setError(null);
       try {
@@ -119,8 +179,13 @@ export default function ReportsPage() {
           limit: PAGE_SIZE,
           offset: nextOffset,
         });
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`Report fetch failed: ${res.statusText}`);
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok) {
+          if (res.status === 401) setAuthToken(null);
+          throw reportError(res.status);
+        }
         const page = (await res.json()) as PaymentRow[];
         setRows((prev) => (replace ? page : [...prev, ...page]));
         setOffset(nextOffset + page.length);
@@ -131,21 +196,87 @@ export default function ReportsPage() {
         setIsLoading(false);
       }
     },
-    [publicKey, from, to, status],
+    [publicKey, authToken, from, to, status],
   );
 
-  // Reload from the top whenever the wallet or filters change.
+  // Reload from the top whenever authorization, wallet, or filters change.
   useEffect(() => {
     setRows([]);
     setOffset(0);
     setHasMore(false);
-    if (publicKey) fetchPage(0, true);
+    if (publicKey && authToken) fetchPage(0, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [publicKey, from, to, status]);
+  }, [publicKey, authToken, from, to, status]);
 
-  const csvHref = publicKey
-    ? buildReportUrl({ merchant: publicKey, from, to, status, format: 'csv', limit: 100_000, offset: 0 })
-    : null;
+  const exportCsv = useCallback(async () => {
+    if (!publicKey || !authToken) return;
+    setIsExporting(true);
+    setError(null);
+    try {
+      const fileWindow = window as Window & {
+        showSaveFilePicker?: (options: { suggestedName: string }) => Promise<{
+          createWritable: () => Promise<{
+            write: (chunk: Uint8Array) => Promise<void>;
+            close: () => Promise<void>;
+          }>;
+        }>;
+      };
+      const file = fileWindow.showSaveFilePicker
+        ? await fileWindow.showSaveFilePicker({
+            suggestedName: 'sorobanpay-payments.csv',
+          })
+        : null;
+
+      const url = buildReportUrl({
+        merchant: publicKey,
+        from,
+        to,
+        status,
+        format: 'csv',
+        limit: 100_000,
+        offset: 0,
+      });
+      const response = await fetch(url, {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!response.ok) {
+        if (response.status === 401) setAuthToken(null);
+        throw reportError(response.status);
+      }
+
+      if (response.body && file) {
+        const writer = await file.createWritable();
+        const reader = response.body.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) await writer.write(value);
+          }
+          await writer.close();
+        } catch (err) {
+          await reader.cancel();
+          throw err;
+        }
+      } else {
+        const csv = await response.blob();
+        const downloadUrl = URL.createObjectURL(csv);
+        const anchor = document.createElement('a');
+        anchor.href = downloadUrl;
+        anchor.download = 'sorobanpay-payments.csv';
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      }
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        setError(err instanceof Error ? err.message : 'Could not export payment report.');
+      }
+    } finally {
+      setIsExporting(false);
+    }
+  }, [authToken, from, publicKey, status, to]);
 
   return (
     <main
@@ -228,6 +359,15 @@ export default function ReportsPage() {
       <section className="w-full max-w-5xl mb-6" aria-label="Report filters">
         <div className="flex flex-wrap items-end gap-4 bg-gray-800/40 border border-gray-700 rounded-xl p-4">
           <div>
+            <span className="block text-xs font-semibold text-gray-400 mb-1.5">Merchant wallet</span>
+            <code
+              className="block rounded-lg bg-gray-900 border border-gray-600 px-3 py-2 text-sm text-gray-300"
+              title={publicKey ?? undefined}
+            >
+              {publicKey ? shortHash(publicKey, 8, 6) : 'Not connected'}
+            </code>
+          </div>
+          <div>
             <label htmlFor="report-from" className="block text-xs font-semibold text-gray-400 mb-1.5">
               From
             </label>
@@ -272,16 +412,29 @@ export default function ReportsPage() {
 
           <div className="flex-1" />
 
-          <a
-            href={csvHref ?? undefined}
-            aria-disabled={!csvHref}
-            onClick={(e) => { if (!csvHref) e.preventDefault(); }}
-            className={`inline-flex items-center gap-2 rounded-lg border border-gray-600 px-4 py-2 text-sm font-semibold
-                       transition-colors focus:outline-none focus:ring-2 focus:ring-blue-400
-                       ${csvHref ? 'text-white hover:bg-gray-700' : 'text-gray-500 cursor-not-allowed opacity-50'}`}
-          >
-            ⭳ Export CSV
-          </a>
+          {publicKey && !authToken ? (
+            <button
+              type="button"
+              onClick={authorizeReports}
+              disabled={isAuthorizing}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-600 px-4 py-2 text-sm font-semibold
+                         text-white transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50
+                         focus:outline-none focus:ring-2 focus:ring-blue-400"
+            >
+              {isAuthorizing ? 'Authorizing…' : 'Authorize reports with Freighter'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={exportCsv}
+              disabled={!authToken || isExporting}
+              className="inline-flex items-center gap-2 rounded-lg border border-gray-600 px-4 py-2 text-sm font-semibold
+                         text-white transition-colors hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50
+                         focus:outline-none focus:ring-2 focus:ring-blue-400"
+            >
+              {isExporting ? 'Exporting…' : '⭳ Export CSV'}
+            </button>
+          )}
         </div>
       </section>
 
@@ -353,7 +506,7 @@ export default function ReportsPage() {
               </div>
             )}
           </>
-        ) : publicKey ? (
+        ) : publicKey && authToken ? (
           <p className="text-gray-500 text-sm p-6 bg-gray-800/40 rounded-lg text-center">
             No payments found for the selected filters.
           </p>

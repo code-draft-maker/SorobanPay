@@ -33,6 +33,11 @@ import {
   restoreWalletSession,
   signTx,
 } from '@/lib/wallet_manager';
+import {
+  clearWalletDiagnostics,
+  getLastWalletDiagnostic,
+  isUnsupportedWalletOperationErrorInstance,
+} from '@/lib/wallet_operation_fallbacks';
 
 // ── detectFreighter ────────────────────────────────────────────────────────
 
@@ -207,5 +212,46 @@ describe('signTx', () => {
     await expect(signTx(UNSIGNED_XDR, PASSPHRASE)).rejects.toThrow(
       /empty signed transaction/i,
     );
+  });
+
+  it('maps unsupported signing operations to actionable fallback and records privacy-safe diagnostics (#1789)', async () => {
+    clearWalletDiagnostics();
+    const secret = 'S' + 'B'.repeat(55);
+    mockSignTransaction.mockResolvedValueOnce({
+      error: `Method signTransaction is not supported for signer ${secret}`,
+    });
+
+    try {
+      await signTx(UNSIGNED_XDR, PASSPHRASE);
+      throw new Error('Expected unsupported wallet error');
+    } catch (error) {
+      expect(isUnsupportedWalletOperationErrorInstance(error)).toBe(true);
+      const errMsg = (error as Error).message;
+      expect(errMsg).toMatch(/does not support signing/i);
+      expect(errMsg).toMatch(/freighter/i);
+      expect(errMsg).not.toContain(secret);
+      expect(errMsg).not.toContain('Method signTransaction');
+    }
+
+    const diag = getLastWalletDiagnostic();
+    expect(diag).not.toBeNull();
+    expect(diag?.operation).toBe('sign_transaction');
+    expect(diag?.sanitizedProviderError).not.toContain(secret);
+    expect(diag?.sanitizedProviderError).toContain('[SECRET_KEY_REDACTED]');
+  });
+
+  it('maps thrown unsupported getNetwork errors to actionable network fallback', async () => {
+    clearWalletDiagnostics();
+    mockGetNetwork.mockRejectedValueOnce(new Error('getNetwork is not a function'));
+
+    try {
+      await signTx(UNSIGNED_XDR, PASSPHRASE, 'G' + 'A'.repeat(55));
+      throw new Error('Expected unsupported getNetwork error');
+    } catch (error) {
+      expect(isUnsupportedWalletOperationErrorInstance(error)).toBe(true);
+      expect((error as Error).message).toMatch(/active stellar network/i);
+      expect((error as Error).message).not.toContain('is not a function');
+    }
+    expect(mockSignTransaction).not.toHaveBeenCalled();
   });
 });

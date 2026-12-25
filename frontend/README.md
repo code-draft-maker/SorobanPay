@@ -6,6 +6,7 @@ Next.js frontend for the SorobanPay recurring-payment protocol on Stellar/Soroba
 
 - [Quick start](#quick-start)
 - [Environment variables](#environment-variables)
+- [Merchant table display preferences](#merchant-table-display-preferences)
 - [Transaction builder interface](#transaction-builder-interface)
   - [How `buildAndSubmitSubscribe` works](#how-buildandsubmitsubscribe-works)
   - [Two-phase flow (recommended)](#two-phase-flow-recommended)
@@ -38,6 +39,21 @@ Open [http://localhost:3000](http://localhost:3000) and connect your Freighter w
 | `NEXT_PUBLIC_RPC_URL` | ✅ | Soroban RPC endpoint (e.g. `https://soroban-testnet.stellar.org`). |
 | `NEXT_PUBLIC_NETWORK_PASSPHRASE` | ✅ | Stellar network passphrase matching the RPC target. |
 | `NEXT_PUBLIC_NETWORK_NAME` | optional | Display label shown in the UI (`Testnet` / `Mainnet`). |
+
+## Merchant table display preferences
+
+The merchant portal remembers visible subscriber-table columns, the selected
+sort column and direction, and rows per page in this browser's local
+preferences. The default page size is 10; available sizes are 10, 25, 50, and
+100. Use **Display preferences → Reset display preferences** to restore the
+defaults. Preferences are local to the browser profile and are not synced.
+
+These settings only change the client-side presentation of subscriptions
+already loaded from the contract. **Load more** still fetches the next page of
+events, and display preferences do not change the underlying subscription
+data, payment eligibility, or wallet authorization. Search and status filters
+remain temporary and are not persisted. No wallet credentials or subscriber
+addresses are stored in these preferences.
 
 ---
 
@@ -107,6 +123,15 @@ This approach is preferred for user-facing flows because:
 - The UI can show an intermediate "confirming on-chain…" state.
 - `useTransactionPoller` uses exponential back-off, reducing RPC load.
 - Signing and submission errors are handled before confirmation polling begins.
+
+### Resuming transaction tracking
+
+After a subscription transaction is accepted by the RPC, SorobanPay stores only
+the transaction hash, submitting account, network passphrase, and network name
+locally so the `/subscribe` page can offer tracking after a refresh or route
+change. Resume is always an explicit user action: it verifies the active
+Freighter account and network, then polls the saved hash. It never signs or
+submits the transaction again.
 
 ### Legacy all-in-one flow
 
@@ -226,6 +251,21 @@ that needs it.
 | `ShareQRCode` | `src/components/ShareQRCode.tsx` | Generates a QR code for a subscription payment link |
 | `AddressBook` | `src/components/AddressBookModal.tsx` | Saved label ↔ address pairs, persisted in localStorage |
 
+## Merchant payment reports
+
+Open `/reports` with a connected merchant wallet to view payments for that
+wallet. Choose the inclusive date range and status, then select **Authorize
+reports with Freighter**. Freighter signs a one-time API challenge; the
+resulting short-lived API token is kept in memory only and is cleared when the
+connected wallet changes. No wallet secret or token is written to browser
+storage or logs.
+
+The report table and **Export CSV** use the same merchant, date, and status
+filters. CSV exports are streamed by the API; browsers with the File System
+Access API can save the stream without buffering the full file. Other browsers
+use a standard blob download. Amounts remain decimal strings in the display,
+and the CSV contains both human-readable and raw integer amounts.
+
 ---
 
 ## Running tests
@@ -248,3 +288,8 @@ src/lib/transaction_builder.timeout.test.ts
 src/lib/transaction_builder.rpc-failures.test.ts
 src/lib/transaction_builder.scval.test.ts        # ScVal encoding edge cases
 ```
+
+
+## Transaction Activity Persistence
+
+`App.tsx` wraps the router with `TransactionActivityProvider` and renders `TransactionActivityCenter` outside `<Routes>` so pending and finalized transaction statuses remain visible across route changes, linked to their original transaction hash and network, and can be dismissed once finalized.

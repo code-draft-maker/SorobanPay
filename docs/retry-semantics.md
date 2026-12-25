@@ -1,5 +1,14 @@
 # SorobanPay — execute_payment Retry Semantics
 
+## Backend operator queue controls
+
+Authorized operators can pause or resume the payment retry queue through
+`POST /api/v1/admin/retry-queue/pause` and
+`POST /api/v1/admin/retry-queue/resume`. Both requests require an admin bearer
+token and a non-empty `reason` in the JSON body. Queue state and the most recent
+100 audit entries are available from `GET /api/v1/admin/retry-queue/state`.
+Pausing preserves queued jobs; it does not cancel or discard them.
+
 Complete guide for merchants on when and how to retry `execute_payment` after a
 failed token transfer or insufficient allowance, including failure taxonomy,
 detection methods, retry decision trees, and back-off strategies.
@@ -51,6 +60,9 @@ reverts entirely (for allowance issues). Crucially, **a failed `execute_payment`
 never modifies the subscription state** — `next_payment` is not advanced and
 the subscription remains active and collectable. This means every failure mode
 listed below is safe to retry once the underlying cause is resolved.
+
+> For HTTP backend API mutation retries and `Idempotency-Key` usage, see
+> [Idempotent Retry Patterns for API Mutations](./api-cookbook.md#idempotent-retry-patterns-for-api-mutations).
 
 ---
 
@@ -389,6 +401,16 @@ The contract enforces `now ≥ next_payment` before transferring. Once a payment
 is successfully collected, `next_payment` is advanced by `interval` seconds. Any
 subsequent retry within that same interval will return `PaymentNotDue` — the
 subscriber cannot be double-charged within a single payment cycle.
+
+### Bounded Deduplication Window (`execute_payment_with_id`) (#1610)
+
+For payment retries requiring explicit external identifier tracking without unbounded permanent storage growth:
+- **Identifier Scope:** Scoped per subscription obligation `(subscriber, merchant, execution_id)`.
+- **Retention Window:** Exactly 7 days (`DEDUP_WINDOW_SECONDS = 604_800s`, `DEDUP_WINDOW_LEDGERS = 120_960`).
+- **Atomic Persistence:** Upon successful settlement, the deduplication marker (`ExecutionRecord`) is persisted atomically with the token transfer to temporary storage with the 7-day TTL.
+- **Replay Protection:** Replaying the same identifier within the 7-day window is strictly rejected with `DuplicateExecution` (error 24).
+- **Behavior After Retention Window:** Once the 7-day window elapses, the record can be deterministically pruned via `cleanup_execution_record()`, or automatically expired by Soroban temporary ledger TTL. Any subsequent attempt to replay an expired identifier against an already-advanced billing cycle is safely rejected by the contract's forward billing invariant (`PaymentNotDue`).
+
 
 This means:
 

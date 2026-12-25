@@ -291,6 +291,15 @@ describe('TokenInfoPanel – insufficient allowance warning', () => {
     render(<SubscriptionForm />);
     enterAmount('5');
     expect(screen.queryByText(/allowance too low/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/contract is authorized to transfer/i)).toBeInTheDocument();
+    expect(screen.getByText(/not a completed payment/i)).toBeInTheDocument();
+  });
+
+  it('explains in plain language that the contract cannot transfer yet and allowance is not a completed payment', () => {
+    render(<SubscriptionForm />);
+    enterAmount('50');
+    expect(screen.getByText(/contract cannot transfer the requested amount yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/not a completed payment/i)).toBeInTheDocument();
   });
 });
 
