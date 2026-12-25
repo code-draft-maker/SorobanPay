@@ -1305,6 +1305,16 @@ impl SubscriptionProtocol {
             old_interval,
             new_interval,
         );
+        events::emit_terms_changed_v2(
+            &env,
+            &subscriber,
+            &merchant,
+            &data.token,
+            old_amount,
+            old_interval,
+            new_amount,
+            new_interval,
+        );
 
         Ok(())
     }
@@ -2383,6 +2393,9 @@ mod security_tests;
 
 #[cfg(test)]
 mod property_tests;
+
+#[cfg(test)]
+mod lifecycle_property_tests;
 
 #[cfg(test)]
 mod multi_token_tests;

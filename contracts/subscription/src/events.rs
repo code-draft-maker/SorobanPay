@@ -98,6 +98,30 @@ pub struct ExecutedEventData {
     pub next_payment: u64,
 }
 
+/// Additive, explicitly versioned payload for subscriber term changes.
+#[contracttype]
+pub struct SubscriptionTermsChangedEventData {
+    pub schema_version: u32,
+    pub old_amount: i128,
+    pub old_interval: u64,
+    pub new_amount: i128,
+    pub new_interval: u64,
+}
+
+/// Publish the versioned v2 terms-change event while retaining the legacy `updated` event.
+pub fn emit_terms_changed_v2(
+    env: &Env, subscriber: &Address, merchant: &Address, token: &Address,
+    old_amount: i128, old_interval: u64, new_amount: i128, new_interval: u64,
+) {
+    env.events().publish(
+        (Symbol::new(env, "terms_changed_v2"), subscriber.clone(), merchant.clone(), token.clone()),
+        SubscriptionTermsChangedEventData {
+            schema_version: EVENT_SCHEMA_VERSION,
+            old_amount, old_interval, new_amount, new_interval,
+        },
+    );
+}
+
 /// Emit the `contract_deployed` event to signal contract availability and version to off-chain services.
 ///
 /// This event should be emitted during initial deployment or can be retrieved for historical reference.
