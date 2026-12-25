@@ -1,0 +1,12 @@
+{
+  "node": {
+    "major": "20"
+  },
+  "rust": {
+    "toolchain": "stable",
+    "targets": ["wasm32-unknown-unknown"]
+  },
+  "stellarCli": {
+    "minVersion": "21.0.0"
+  }
+}

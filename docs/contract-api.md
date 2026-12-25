@@ -1,10 +1,23 @@
 # Contract API Reference
 
+> **New to Rust integration?** See the [Rust Integration Quickstart](./rust-integration-quickstart.md) for a minimal, reproducible example using the pinned `soroban-sdk`.
+
 Full reference for all `SubscriptionProtocol` entry points, types, and error codes.
 
 **Contract version:** `1.0.0`  
 **Schema version:** `1`  
 **Network:** Stellar / Soroban
+
+## Subscriber term updates
+
+`update_subscription(subscriber, merchant, new_amount, new_interval)` requires
+the subscriber's signature. It validates both terms and stores them together,
+while leaving the current `next_payment` timestamp unchanged so the active
+billing window is not reset. The contract emits the legacy `updated` event and
+the additive `terms_changed_v2` event. The latter carries `schema_version` and
+the old and new amount and interval values for indexers. Consumers should
+ignore unknown event topics and use the payload version when decoding
+`terms_changed_v2`.
 
 ---
 
@@ -15,15 +28,19 @@ Full reference for all `SubscriptionProtocol` entry points, types, and error cod
    - [subscribe](#subscribe)
    - [execute_payment](#execute_payment)
    - [batch_execute_payment](#batch_execute_payment)
+   - [preview_batch_payment](#preview_batch_payment)
    - [cancel](#cancel)
   - [expire_subscription](#expire_subscription)
    - [get_subscription](#get_subscription)
+   - [preview_schedule](#preview_schedule)
    - [initialize](#initialize)
    - [migrate](#migrate)
    - [get_version](#get_version)
    - [get_schema_version](#get_schema_version)
    - [compute_subscription_key](#compute_subscription_key)
    - [get_merchant_subscription_keys](#get_merchant_subscription_keys)
+   - [set_split](#set_split)
+   - [get_split](#get_split)
 3. [Error code reference](#error-code-reference)
 4. [Transaction fee guidance](#transaction-fee-guidance)
 5. [End-to-end flow example](#end-to-end-flow-example)
@@ -44,11 +61,61 @@ The on-chain record persisted under `DataKey::Subscription(sha256(subscriber_xdr
 | `next_payment` | `u64` | `> 0`, no overflow | Unix timestamp of the next valid payment window |
 | `is_paused` | `bool` | — | `true` when subscription payments are suspended (reserved for future use) |
 
+### `BatchPreviewItem` and `BatchItemEligibility`
+
+Types returned by [`preview_batch_payment`](#preview_batch_payment) to describe candidate batch payment outcomes off-chain without mutating state.
+
+`BatchItemEligibility` variants:
+- `Eligible`: Subscription is active, payment is due, and subscriber has sufficient token balance and allowance.
+- `PaymentNotDue`: Ledger timestamp < `next_payment`.
+- `NoActiveSubscription`: No subscription record exists for `(subscriber, merchant)`.
+- `SubscriptionPaused`: Subscription is marked paused (`is_paused == true`).
+- `InsufficientBalance`: Subscriber's token balance < `amount`.
+- `InsufficientAllowance`: Subscriber's token allowance for contract < `amount`.
+- `DuplicateInBatch`: Subscriber address appeared earlier in the input batch.
+
+`BatchPreviewItem` fields:
+| Field | Type | Description |
+|---|---|---|
+| `subscriber` | `Address` | Subscriber address corresponding to the input element |
+| `eligibility` | `BatchItemEligibility` | Eligibility classification outcome |
+| `amount` | `i128` | Due payment amount in base units (`0` if not found or invalid) |
+
 **Amount units:** All `amount` values are in the token's smallest unit (stroops for USDC-equivalent tokens with 7 decimals: divide by `10_000_000` to get the display value). See [docs/token-decimals.md](token-decimals.md) for full guidance.
+
+### `ScheduleStatus`
+
+Enum representing subscription scheduling state returned by `preview_schedule`:
+- `Active` (1): Subscription is running and on-schedule.
+- `Paused` (2): Subscription is currently suspended or paused until a future timestamp.
+- `Cancelled` (3): Subscription does not exist or has been cancelled.
+- `Overdue` (4): Current ledger time has passed `next_due_time` or subscription has an `overdue_since` marker.
+
+### `SchedulePreview`
+
+Return type for `preview_schedule`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `status` | `ScheduleStatus` | High-level schedule status |
+| `next_due_time` | `u64` | Ledger timestamp when next payment is due (0 if cancelled) |
+| `is_executable` | `bool` | `true` if payment window is currently open and payable |
+| `overdue_since` | `Option<u64>` | Timestamp when subscription first entered overdue state, if any |
+| `paused_until` | `Option<u64>` | Timestamp until which subscription is paused, if any |
 
 ### Storage key derivation
 
 Subscription entries are keyed by `sha256(subscriber_xdr ++ merchant_xdr)`, a compact 32-byte `BytesN<32>`. Use [`compute_subscription_key`](#compute_subscription_key) to derive the key off-chain for direct storage inspection.
+
+### `TokenStatus`
+
+Token allowlist lifecycle status (`TokenStatus`):
+
+| Variant | Value | Description |
+|---------|-------|-------------|
+| `Active` | 1 | Token is approved for new subscriptions and obligation settlements |
+| `Disabled` | 2 | New subscriptions blocked; existing subscriptions may still settle obligations |
+| `Retired` | 3 | Terminal state: blocked for both new subscriptions and existing obligation settlement |
 
 ---
 
@@ -88,6 +155,7 @@ Create or update a recurring payment subscription. Calling `subscribe` a second 
 | `IntervalTooLong` | 3 | `interval > 31536000` |
 | `InvalidTimestamp` | 8 | Ledger timestamp is zero or `now + interval` overflows `u64` |
 | `InsufficientAllowance` | 14 | `strict == true` and subscriber's token allowance < `amount` |
+| `ScheduleHorizonExceeded` | 28 | `interval` or `next_payment` extends beyond the configured maximum horizon |
 
 #### Events emitted
 
@@ -376,6 +444,47 @@ const op = contract.call(
 
 ---
 
+### `preview_batch_payment`
+
+Read-only entry point to inspect payment eligibility for up to 50 subscribers in a batch. Preserves the exact input ordering, detects duplicates, evaluates balance/allowance/due state, and returns itemized outcome mappings without mutating contract state or executing token transfers.
+
+**Authorization:** None (read-only call).
+
+**Hard cap:** 50 subscribers per call (`BATCH_MAX_SIZE = 50`).
+
+#### Parameters
+
+| Parameter | Type | Constraints | Description |
+|-----------|------|-------------|-------------|
+| `merchant` | `Address` | — | Target merchant account |
+| `subscribers` | `Vec<Address>` | length `[1, 50]` | Ordered list of subscriber addresses to preview |
+
+#### Return value
+
+`Result<Vec<BatchPreviewItem>, ContractError>` — a vector of preview outcome items matching input order 1-to-1.
+
+#### Error codes
+
+| Error | Code | Trigger |
+|-------|------|---------|
+| `EmptyBatch` | 12 | `subscribers` vector is empty |
+| `BatchTooLarge` | 13 | `subscribers.len() > 50` |
+| `InvalidTimestamp` | 8 | Ledger timestamp is zero |
+
+#### CLI example
+
+```bash
+stellar contract invoke \
+  --id $CONTRACT_ID \
+  --source caller-key \
+  --network testnet \
+  -- preview_batch_payment \
+  --merchant   GXYZ5678...MERCHANT \
+  --subscribers '[{"address":"GABC...SUB1"},{"address":"GDEF...SUB2"}]'
+```
+
+---
+
 ### `cancel`
 
 Remove the subscription from persistent storage. No further payments can be collected after cancellation. Removes the subscription from the merchant's enumeration index.
@@ -534,6 +643,37 @@ if (SorobanRpc.Api.isSimulationSuccess(simResult)) {
 
 ---
 
+### `preview_schedule`
+
+Deterministic, read-only query that calculates the exact next due time and schedule status for a subscription without modifying contract storage, updating TTLs, or emitting events.
+
+**Authorization:** None required.
+
+#### Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `subscriber` | `Address` | Subscriber address |
+| `merchant` | `Address` | Merchant address |
+
+#### Return value
+
+`SchedulePreview` — Current schedule status (`Active`, `Paused`, `Cancelled`, or `Overdue`), `next_due_time`, `is_executable`, and associated paused/overdue metadata.
+
+#### CLI example
+
+```bash
+stellar contract invoke \
+  --id $CONTRACT_ID \
+  --source any-account \
+  --network testnet \
+  -- preview_schedule \
+  --subscriber GABC1234...SUBSCRIBER \
+  --merchant   GXYZ5678...MERCHANT
+```
+
+---
+
 ### `initialize`
 
 One-time setup: stores the admin address and initial schema version in instance storage. Must be called once after deployment. Panics if called again.
@@ -556,6 +696,75 @@ stellar contract invoke \
   -- initialize \
   --admin GADMIN...ADDRESS
 ```
+
+---
+
+### `propose_protocol_fee`
+
+Initiates a two-phase update to the protocol fee configuration (#1611). Validates proposed parameters at submission time without altering active payment execution behavior until explicit activation after the specified activation timestamp. If a proposal already exists, this call replaces it with new validated parameters.
+
+**Authorization:** `admin` must sign.
+
+#### Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `admin` | `Address` | Must match the stored contract admin |
+| `fee_bps` | `u32` | Proposed fee rate in basis points (`0..=500` bps, where 500 = 5%) |
+| `fee_collector` | `Address` | Address designated to collect the protocol fee |
+| `activation_time` | `u64` | Ledger timestamp at or after which activation can occur (`>= now`) |
+
+#### Return value
+
+`Result<(), ContractError>`
+
+#### Error codes
+
+| Error | Code | Trigger |
+|-------|------|---------|
+| `NotAdmin` | 16 | Caller is not the stored admin |
+| `FeeBpsTooHigh` | 27 | `fee_bps > 500` |
+| `InvalidActivationTime` | 30 | `activation_time < current_ledger_time` |
+
+---
+
+### `cancel_protocol_fee_proposal`
+
+Cancels a pending protocol fee proposal before activation.
+
+**Authorization:** `admin` must sign.
+
+---
+
+### `activate_protocol_fee`
+
+Activates a pending protocol fee proposal once its activation time has arrived. Updates active fee parameters and clears the proposal.
+
+**Authorization:** `admin` must sign.
+
+#### Error codes
+
+| Error | Code | Trigger |
+|-------|------|---------|
+| `NotAdmin` | 16 | Caller is not the stored admin |
+| `NoPendingFeeProposal` | 28 | No fee proposal currently pending |
+| `FeeActivationTimeNotReached` | 29 | Current ledger timestamp < `activation_time` |
+
+---
+
+### `get_proposed_protocol_fee`
+
+Read-only query returning the pending `ProposedFeeConfig` (`fee_bps`, `fee_collector`, `activation_time`, `proposed_at`), or `None`.
+
+**Authorization:** None required.
+
+---
+
+### `get_protocol_fee`
+
+Read-only query returning the active `ProtocolFeeConfig` (`fee_bps`, `fee_collector`), or `None`.
+
+**Authorization:** None required.
 
 ---
 
@@ -582,6 +791,52 @@ Advance the stored schema marker to `CURRENT_SCHEMA_VERSION`. The current migrat
 | `NotInitialized` | 17 | `initialize` has not been called |
 | `NotAdmin` | 16 | `admin` does not match the stored admin address |
 | `AlreadyMigrated` | 15 | The stored schema version is current or newer |
+
+---
+
+### `migrate_records_bounded`
+
+Execute a bounded, resumable schema migration over a collection of subscription records. Ensures atomic per-record processing, maintains persistent progress markers, and halts safely without partial writes when corrupt or invalid legacy data is encountered.
+
+**Authorization:** `admin` must sign.
+
+#### Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `admin` | `Address` | Must match the stored admin address |
+| `records` | `Vec<(Address, Address)>` | List of `(subscriber, merchant)` pairs to migrate |
+| `max_step` | `u32` | Maximum records to process in this single invocation (`1 <= max_step <= 50`) |
+
+#### Return value
+
+`Result<MigrationProgress, ContractError>`
+
+#### Error codes
+
+| Error | Code | Trigger |
+|-------|------|---------|
+| `NotInitialized` | 17 | Contract uninitialized |
+| `NotAdmin` | 16 | Caller ≠ stored admin |
+| `MigrationStepTooLarge` | 21 | `max_step == 0` or `max_step > 50` |
+| `InvalidLegacyRecord` | 20 | Legacy record violates validation; execution paused safely without partial writes |
+| `MigrationAlreadyCompleted` | 22 | Migration already completed |
+
+---
+
+### `get_migration_progress`
+
+Returns the current `MigrationProgress` (status, processed records, total records, cursor, failed record index, last error code).
+
+**Authorization:** None required (read-only query).
+
+---
+
+### `reset_migration`
+
+Resets the migration progress state back to `Idle`, allowing operators to resume or re-run migration after correcting legacy data.
+
+**Authorization:** `admin` must sign.
 
 ---
 
@@ -617,6 +872,39 @@ Return the on-chain schema version stored during the last `migrate` call (or `in
 #### Return value
 
 `u32`
+
+---
+
+### `set_max_horizon`
+
+Configure the maximum supported subscription schedule horizon in seconds. Governance: only callable by the stored contract administrator.
+
+Enforced consistently at creation (`subscribe`) and update (`update_subscription`) relative to current ledger time.
+
+**Authorization:** `admin` must sign.
+
+#### Parameters
+
+| Parameter | Type | Constraints | Description |
+|-----------|------|-------------|-------------|
+| `admin` | `Address` | Stored admin | Admin account |
+| `new_horizon` | `u64` | `[86400, 315360000]` | Maximum horizon in seconds (1 day to 10 years) |
+
+#### Return value
+
+`Result<(), ContractError>` — returns `()` on success.
+
+---
+
+### `get_max_horizon`
+
+Read the currently configured maximum supported subscription horizon in seconds. Defaults to `31536000` (365 days / 1 year) if not explicitly customized.
+
+**Authorization:** None required.
+
+#### Return value
+
+`u64` — Horizon limit in seconds.
 
 ---
 
@@ -659,6 +947,46 @@ Return all subscription key hashes indexed for a given merchant. Off-chain tools
 
 ---
 
+### `set_token_status`
+
+Set the lifecycle status for a token asset in the allowlist. Only the contract admin can execute this operation. Emits a `token_status_updated` event.
+
+**Authorization:** `admin` must authorize.
+
+#### Parameters
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `admin` | `Address` | Must match stored contract admin |
+| `token` | `Address` | Token contract address |
+| `new_status` | `TokenStatus` | Active (1), Disabled (2), or Retired (3) |
+
+---
+
+### `set_token_allowlist_enabled`
+
+Configure whether strict token allowlist mode is enabled. When enabled, only Active tokens can be used for new subscriptions.
+
+**Authorization:** `admin` must authorize.
+
+---
+
+### `get_token_status`
+
+Read-only query returning the current `TokenStatus` for a token (`None` if unconfigured).
+
+**Authorization:** None required.
+
+---
+
+### `is_token_allowlist_enabled`
+
+Read-only query returning whether strict token allowlist enforcement is enabled.
+
+**Authorization:** None required.
+
+---
+
 ## Error code reference
 
 Complete table of all 17 error codes with trigger conditions, affected entry points, and resolution guidance.
@@ -683,18 +1011,36 @@ Complete table of all 17 error codes with trigger conditions, affected entry poi
 | 16 | `NotAdmin` | `migrate` | Caller ≠ stored admin address | Use the admin identity set during `initialize` |
 | 17 | `NotInitialized` | `migrate` | `initialize` not yet called | Call `initialize(admin)` first |
 | 19 | `GracePeriodNotElapsed` | `expire_subscription` | Overdue timestamp is absent or grace period has not elapsed | Wait until `overdue_since + grace_period` |
+| 22 | `NoTransferProposal` | `accept_subscription_transfer`, `cancel_transfer_proposal` | No pending proposal exists for this subscription | Call `propose_subscription_transfer` first |
+| 23 | `TransferProposalExpired` | `accept_subscription_transfer` | Ledger time > proposal `expires_at` | Propose a new transfer with updated expiry |
+| 24 | `InvalidTransferExpiry` | `propose_subscription_transfer` | `expires_at <= current ledger timestamp` | Provide an expiry timestamp strictly in the future |
 
 ### Errors returned per entry point
 
 | Entry point | Possible errors |
 |-------------|----------------|
 | `subscribe` | 1, 2, 3, 8, 9, 10, 11, 14 |
-| `execute_payment` | 4, 5, 6, 7, 8 |
-| `batch_execute_payment` | 8, 12, 13 |
+| `execute_payment` | 4, 5, 6, 7, 8, 25 |
+| `batch_execute_payment` | 8, 12, 13, 25 |
+| `get_payment_sequence` | 4 |
 | `cancel` | 4 |
 | `expire_subscription` | 4, 8, 19 |
+| `set_split` | 4, 30, 31, 32, 33 |
+| `get_split` | _(none — returns `Option`)_ |
 | `get_subscription` | _(none — returns `Option`)_ |
 | `migrate` | 15, 16, 17 |
+| `propose_subscription_transfer` | 4, 8, 10, 18, 19, 24 |
+| `accept_subscription_transfer` | 4, 6, 19, 22, 23 |
+| `cancel_transfer_proposal` | 22 |
+| `cancel_transfer_proposal_by_subscriber` | 22 |
+| `get_transfer_proposal` | _(none — returns `Option`)_ |
+
+### Subscription Transfer Proposal & Expiry Lifecycle
+
+To prevent pending transfers from remaining valid indefinitely if a recipient does not accept:
+- **`propose_subscription_transfer(subscriber, old_merchant, new_merchant, expires_at)`**: Requires signatures from both current parties (`subscriber` and `old_merchant`). Validates that `expires_at > env.ledger().timestamp()` (error `InvalidTransferExpiry = 24`). If a proposal already exists, it is replaced atomically.
+- **`accept_subscription_transfer(subscriber, old_merchant, new_merchant)`**: Authorized by `new_merchant`. If `env.ledger().timestamp() > proposal.expires_at`, the transaction fails with `TransferProposalExpired = 23` and **ownership remains strictly unchanged**. If `env.ledger().timestamp() <= proposal.expires_at` (including the exact boundary `now == expires_at`), ownership is atomically transferred to `new_merchant` and the proposal is removed from storage.
+- **Cancellation**: Either party can cancel a pending proposal prior to acceptance via `cancel_transfer_proposal` (old merchant) or `cancel_transfer_proposal_by_subscriber` (subscriber).
 
 ---
 

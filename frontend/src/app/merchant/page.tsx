@@ -30,6 +30,7 @@ import { useMerchantSubscriptions } from '@/hooks/useMerchantSubscriptions';
 import MerchantSubscriptionsTable, {
   type RowResult,
 } from '@/components/MerchantSubscriptionsTable';
+import ContractFooter from '@/components/ContractFooter';
 import {
   buildAndSubmitExecutePayment,
   buildAndSubmitBatchExecutePayment,
@@ -38,6 +39,7 @@ import { mapError } from '@/lib/errors';
 import { CONTRACT_ID, NETWORK_PASSPHRASE, NETWORK_NAME, RPC_URL } from '@/constants/network';
 import { truncateAddress, stroopsToTokens } from '@/lib/utils';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { WorkflowPageHeader } from '@/components/WorkflowPageHeader';
 
 export interface BatchSummaryState {
   currentBatch: number;
@@ -245,45 +247,11 @@ export default function MerchantPage() {
       aria-label="Merchant portal"
     >
       {/* ── Header ─────────────────────────────────────────────────────── */}
-      <div className="w-full max-w-5xl mb-8">
-        {/* Back link */}
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-gray-300 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded"
-          aria-label="Back to home page"
-        >
-          <span aria-hidden="true">←</span> Home
-        </Link>
-
-        <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h1 className="text-3xl font-extrabold tracking-tight text-white">
-              Merchant Portal
-            </h1>
-            <p className="text-gray-400 text-sm mt-1">
-              View subscriber payment schedules and collect due payments
-            </p>
-          </div>
-
-          {/* Network badge */}
-          <span
-            className={`inline-flex items-center gap-1.5 self-start rounded-full border px-3 py-1 text-xs font-semibold ${
-              NETWORK_NAME === 'Mainnet'
-                ? 'border-green-600/40 bg-green-900/20 text-green-300'
-                : 'border-blue-600/40 bg-blue-900/20 text-blue-300'
-            }`}
-            aria-label={`Network: ${NETWORK_NAME}`}
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                NETWORK_NAME === 'Mainnet' ? 'bg-green-400' : 'bg-blue-400'
-              }`}
-              aria-hidden="true"
-            />
-            {NETWORK_NAME}
-          </span>
-        </div>
-      </div>
+      <WorkflowPageHeader
+        title="Merchant Portal"
+        subtitle="View subscriber payment schedules and collect due payments"
+        maxWidthClass="max-w-5xl"
+      />
 
       {/* ── Contract not configured warning ───────────────────────────── */}
       {!contractConfigured && (
@@ -394,6 +362,8 @@ export default function MerchantPage() {
           </div>
         )}
       </div>
+
+      <ContractFooter publicKey={publicKey} />
 
       {/* ── Wallet required notice ─────────────────────────────────────── */}
       {!publicKey && (
@@ -509,6 +479,7 @@ export default function MerchantPage() {
               onRefresh={refresh}
               hasMore={hasMore}
               onLoadMore={loadMore}
+              merchantAddress={publicKey}
             />
           </ErrorBoundary>
         </section>

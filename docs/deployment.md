@@ -913,3 +913,15 @@ This is why testnet validation and thorough testing are mandatory before every m
 | `NoActiveSubscription` on known pair | Entry TTL expired | Subscriber must re-subscribe; see [README Storage TTL](../README.md#storage-ttl) |
 | Pods stuck in `Pending` | Insufficient cluster resources | Increase node count or resource limits |
 | Pod `OOMKilled` | Memory limit too low | Increase `resources.limits.memory` in deployment manifest |
+
+## Scoped Frontend Rollback
+
+When a frontend-only release fails while the API, indexer, webhook worker, and database remain healthy, roll back only the frontend artifact:
+
+```bash
+bash deploy/rollback.sh --rollback-frontend <artifact_tag> [cache_target]
+```
+
+- **Backend & DB preservation**: Only `sorobanpay-frontend` is restored; `sorobanpay-api`, `sorobanpay-indexer`, `sorobanpay-webhook-worker`, and database state remain untouched.
+- **Cache invalidation**: The procedure records cache invalidation for `index.html` and the asset manifest on the specified `cache_target` (default: `staging-cdn`) while retaining immutable hashed static assets.
+- **Verification**: Run `bash deploy/test_frontend_rollback.sh` to verify the scoped frontend rollback path and failure handling.

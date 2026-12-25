@@ -1,0 +1,120 @@
+name: Release Image SBOMs
+
+on:
+  release:
+    types: [published]
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag or ref to build SBOMs for'
+        required: false
+        default: 'latest'
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+jobs:
+  publish-sbom:
+    name: Build & Publish SBOM (${{ matrix.service }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - service: backend
+            context: ./backend
+            dockerfile: ./backend/Dockerfile
+          - service: frontend
+            context: ./frontend
+            dockerfile: ./frontend/Dockerfile
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'workflow_dispatch'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          TAG="${{ github.event.release.tag_name || github.ref_name || inputs.tag || 'latest' }}"
+          IMAGE="ghcr.io/${{ github.repository_owner }}/sorobanpay-${{ matrix.service }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push release image
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: ${{ github.event_name != 'workflow_dispatch' }}
+          load: ${{ github.event_name == 'workflow_dispatch' }}
+          tags: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+
+      - name: Verify image digest
+        id: digest
+        run: |
+          DIGEST="${{ steps.build.outputs.digest }}"
+          if [ -z "$DIGEST" ] && [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            DIGEST=$(docker inspect --format='{{.Id}}' "${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}")
+          fi
+          if [ -z "$DIGEST" ]; then
+            echo "::error::Failed to resolve immutable image digest for ${{ matrix.service }}"
+            exit 1
+          fi
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "Resolved ${{ matrix.service }} digest: ${DIGEST}"
+
+      - name: Generate SBOM (SPDX JSON)
+        id: sbom
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ steps.meta.outputs.image }}:${{ steps.meta.outputs.tag }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.service }}.spdx.json
+
+      - name: Verify SBOM output
+        run: |
+          if [ ! -s "sbom-${{ matrix.service }}.spdx.json" ]; then
+            echo "::error::SBOM generation failed or produced an empty file for ${{ matrix.service }}"
+            exit 1
+          fi
+          DIGEST_FILE="sbom-${{ matrix.service }}.digest.txt"
+          printf "%s  %s@%s\n" "${{ steps.meta.outputs.image }}" "${{ steps.meta.outputs.image }}" "${{ steps.digest.outputs.digest }}" > "$DIGEST_FILE"
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ matrix.service }}-${{ steps.meta.outputs.tag }}
+          path: |
+            sbom-${{ matrix.service }}.spdx.json
+            sbom-${{ matrix.service }}.digest.txt
+          if-no-files-found: error
+
+      - name: Attach SBOM to GitHub Release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ! gh release upload "${{ github.event.release.tag_name }}" \
+            "sbom-${{ matrix.service }}.spdx.json" \
+            "sbom-${{ matrix.service }}.digest.txt" \
+            --clobber; then
+            echo "::error::Failed to attach SBOM for ${{ matrix.service }} (${{ steps.digest.outputs.digest }}) to release ${{ github.event.release.tag_name }}"
+            exit 1
+          fi
