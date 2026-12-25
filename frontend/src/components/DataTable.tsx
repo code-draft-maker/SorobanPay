@@ -324,7 +324,9 @@ export function DataTable<T>({
                   className={[
                     'px-4 py-3 text-xs font-semibold uppercase tracking-wider text-gray-400',
                     col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left',
-                    col.sortable ? 'cursor-pointer select-none hover:text-gray-200 transition-colors' : '',
+                    col.sortable
+                      ? 'cursor-pointer select-none hover:text-gray-200 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-inset'
+                      : '',
                   ].join(' ')}
                   onClick={col.sortable ? () => handleSort(col.key) : undefined}
                   onKeyDown={

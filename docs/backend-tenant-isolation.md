@@ -110,3 +110,7 @@ Merchants can only query events where `merchant_id` matches their JWT claim (§5
 | Insecure direct object reference | Path/query merchant params re-validated against JWT claim in middleware |
 | Privilege escalation | No admin-bypass code paths in merchant-facing API; separate internal service for ops |
 | Audit logging | Every mutating request logs `(timestamp, merchant_id, action, resource_id)` to an append-only audit table; logs are excluded from tenant RLS so merchants cannot read or delete them |
+
+## 9. Related Documentation
+
+- [Backend Authorization and Role Matrix](./backend-authorization-role-matrix.md) — maps all backend route groups to auth mechanisms, tenant scope, and required permissions.

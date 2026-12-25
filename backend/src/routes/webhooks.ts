@@ -438,6 +438,19 @@ router.get('/dead-letters', (_req: Request, res: Response): void => {
  * with `replayed: false` rather than creating a duplicate.
  */
 router.post('/dead-letters/:id/replay', (req: Request, res: Response): void => {
+  const replayToken = process.env.WEBHOOK_REPLAY_TOKEN;
+  const supplied = req.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
+  if (!replayToken) {
+    res.status(503).json({ error: 'Dead-letter replay is not configured', code: 'REPLAY_NOT_CONFIGURED' });
+    return;
+  }
+  const expectedBuffer = Buffer.from(replayToken);
+  const suppliedBuffer = Buffer.from(supplied);
+  if (expectedBuffer.length !== suppliedBuffer.length || !crypto.timingSafeEqual(expectedBuffer, suppliedBuffer)) {
+    res.status(401).json({ error: 'Operator authorization required', code: 'UNAUTHORIZED' });
+    return;
+  }
+
   const id = String(req.params['id'] ?? '');
 
   if (!id || id.trim().length === 0) {

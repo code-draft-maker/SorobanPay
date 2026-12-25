@@ -8,6 +8,7 @@ This guide covers the three most common failure categories when using Freighter 
 
 1. [Connection issues](#1-connection-issues)
 2. [Signing failures](#2-signing-failures)
+   - [Unsupported wallet operations](#unsupported-wallet-operations)
 3. [Rejected and failed transactions](#3-rejected-and-failed-transactions)
 4. [Environment and configuration errors](#4-environment-and-configuration-errors)
 5. [Contract errors returned on-chain](#5-contract-errors-returned-on-chain)
@@ -169,6 +170,30 @@ To approve silently without reviewing every time during development, you can ena
 **Fix**
 
 Reload the page and retry. If it recurs, check for a Freighter update — this has been a bug in older versions.
+
+---
+
+### Unsupported wallet operations
+
+Wallet providers do not all implement identical capability sets (for example, some providers or hardware firmwares do not support standalone Soroban authorization-entry signing, programmatic network switching, or batch signing).
+
+**What happens in the code**
+
+`wallet_operation_fallbacks.ts` (integrated with `wallet_manager.ts`, `freighter_errors.ts`, `errors.ts`, and `rpc_error_normalizer.ts`) detects unsupported wallet capability errors (including JSON-RPC `-32601` / provider `4200` and unsupported method messages) and maps them to a plain-language explanation and a safe supported alternative.
+
+Raw provider error text is **never** shown in user-facing headlines or recovery instructions; it is redacted (stripping secret seeds, credentials, tokens, full addresses, and emails) and retained solely inside privacy-safe diagnostics (`ClientDiagnosticsCard` and collapsible technical details).
+
+| Operation | Explanation | Supported alternative |
+|---|---|---|
+| `sign_transaction` | Wallet cannot sign Soroban smart-contract transactions | Update your wallet extension or switch to Freighter |
+| `sign_auth_entry` | Standalone authorization-entry signing is unsupported | Use an up-to-date Freighter extension or sign the full transaction envelope |
+| `sign_message` | Off-chain message signing is unsupported | Verify via standard wallet connection or switch to Freighter |
+| `get_network` | Active network cannot be read automatically | Confirm your wallet network matches the SorobanPay header manually before signing |
+| `switch_network` | Programmatic network switching is unsupported | Open your wallet extension and switch to Testnet or Mainnet manually, then retry |
+| `batch_sign` | Multi-transaction batch signing is unsupported | Collect due payments individually or use Freighter for atomic batch execution |
+| `hardware_sign` | Hardware wallet firmware/settings do not allow Soroban contract signing | Update the Stellar app on the hardware device and enable smart-contract signing, or use a Freighter software account |
+| `watch_asset` | Automatic SEP-41 token registration is unsupported | Copy the token contract address from SorobanPay and add the asset manually |
+| `unknown_operation` | Requested operation is not supported by this provider | Update your wallet extension or switch to Freighter |
 
 ---
 

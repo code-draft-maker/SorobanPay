@@ -22,6 +22,11 @@ export type ApiErrorCode =
   | 'IDEMPOTENCY_CONFLICT';
 
 export interface ApiError {
+  type: string;
+  title: string;
+  status: number;
+  detail: string;
+  instance: string;
   error: string;
   code: ApiErrorCode;
   correlationId: string;
@@ -92,7 +97,13 @@ export const errorHandler: ErrorRequestHandler = (
   const correlationId = getCorrelationId(req);
 
   if (err instanceof AppError) {
+    res.type('application/problem+json');
     res.status(err.statusCode).json({
+      type: 'about:blank',
+      title: err.code,
+      status: err.statusCode,
+      detail: isSafeMessage(err.message) ? err.message : 'The request could not be completed',
+      instance: req.path,
       error: err.message,
       code: err.code,
       correlationId,
@@ -107,21 +118,12 @@ export const errorHandler: ErrorRequestHandler = (
     (err as { statusCode?: number })?.statusCode ??
     500;
 
-  // Transport body-size error (Issue #1591)
-  if (
-    statusCode === 413 ||
-    (err as { type?: string })?.type === 'entity.too.large'
-  ) {
-    res.status(413).json({
-      error: 'Payload Too Large: request body exceeds configured limit',
-      code: 'VALIDATION_ERROR' as ApiErrorCode,
-      correlationId,
-      details: { limit: (err as any)?.limit },
-    } satisfies ApiError);
-    return;
-  }
-
   res.status(statusCode).json({
+    type: 'about:blank',
+    title: 'INTERNAL_ERROR',
+    status: statusCode,
+    detail: 'An internal error occurred',
+    instance: req.path,
     error: 'An internal error occurred',
     code: 'INTERNAL_ERROR' as ApiErrorCode,
     correlationId,
@@ -135,7 +137,13 @@ export const errorHandler: ErrorRequestHandler = (
  */
 export function notFoundHandler(req: Request, res: Response): void {
   const correlationId = getCorrelationId(req);
+  res.type('application/problem+json');
   res.status(404).json({
+    type: 'about:blank',
+    title: 'NOT_FOUND',
+    status: 404,
+    detail: 'The requested route was not found',
+    instance: req.path,
     error: `Route ${req.method} ${req.path} not found`,
     code: 'NOT_FOUND' as ApiErrorCode,
     correlationId,

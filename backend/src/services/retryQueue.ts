@@ -98,6 +98,48 @@ export function getRetryQueue(): Queue<RetryJobData> {
   return _queue;
 }
 
+const RETRY_QUEUE_AUDIT_KEY = 'sorobanpay:retry-queue:pause-audit';
+
+export interface RetryQueuePauseState {
+  paused: boolean;
+  audit: Array<{ action: 'pause' | 'resume'; actor: string; reason: string; at: string }>;
+}
+
+export async function pauseRetryQueue(actor: string, reason: string): Promise<RetryQueuePauseState> {
+  const trimmedReason = reason.trim();
+  if (!trimmedReason) throw new Error('A reason is required');
+
+  await getRetryQueue().pause();
+  const entry = { action: 'pause' as const, actor, reason: trimmedReason, at: new Date().toISOString() };
+  await getRedisConnection().rpush(RETRY_QUEUE_AUDIT_KEY, JSON.stringify(entry));
+  return getRetryQueuePauseState();
+}
+
+export async function resumeRetryQueue(actor: string, reason: string): Promise<RetryQueuePauseState> {
+  const trimmedReason = reason.trim();
+  if (!trimmedReason) throw new Error('A reason is required');
+
+  await getRetryQueue().resume();
+  const entry = { action: 'resume' as const, actor, reason: trimmedReason, at: new Date().toISOString() };
+  await getRedisConnection().rpush(RETRY_QUEUE_AUDIT_KEY, JSON.stringify(entry));
+  return getRetryQueuePauseState();
+}
+
+export async function getRetryQueuePauseState(): Promise<RetryQueuePauseState> {
+  const paused = await getRetryQueue().isPaused();
+  const rawAudit = await getRedisConnection().lrange(RETRY_QUEUE_AUDIT_KEY, -100, -1);
+  const audit = rawAudit
+    .map((entry) => {
+      try {
+        return JSON.parse(entry) as RetryQueuePauseState['audit'][number];
+      } catch {
+        return null;
+      }
+    })
+    .filter((entry): entry is RetryQueuePauseState['audit'][number] => entry !== null);
+  return { paused, audit };
+}
+
 // ─── Enqueue retries ─────────────────────────────────────────────────────────
 
 /**
