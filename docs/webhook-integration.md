@@ -521,7 +521,45 @@ retry attempts for the same event.
 - **Respond quickly** — Your endpoint must respond within **10 seconds**. For
   slow processing, respond 200 immediately and process asynchronously.
 - **Secret storage** — Store `SOROBANPAY_WEBHOOK_SECRET` in an environment
-  variable or secret manager. Never log, print, or commit it.
+  variable or secret manager. Never log, print, or commit it, and avoid logging
+  raw signature headers or subscriber PII.
+- **Webhook delivery is not chain finality** — A webhook notification indicates
+  the indexer observed an event, not that the ledger state is irreversibly
+  finalized or authoritative. Keep the Soroban contract as the source of truth:
+  for high-value or irreversible fulfillment, confirm the `txHash` and contract
+  state via Stellar/Soroban RPC before releasing goods or funds.
+
+### Key rotation
+
+To rotate a signing secret without dropping in-flight deliveries:
+
+1. Generate a new secret (`openssl rand -hex 32`) and configure your receiver
+   to accept both `SOROBANPAY_WEBHOOK_SECRET` (new) and
+   `SOROBANPAY_WEBHOOK_SECRET_PREVIOUS` (old).
+2. Update the webhook endpoint secret in SorobanPay.
+3. Verify incoming signatures against both secrets using `timingSafeEqual`:
+
+```ts
+function verifyWithRotation(rawBody: Buffer, sigHeader: string): boolean {
+  const secrets = [
+    process.env.SOROBANPAY_WEBHOOK_SECRET,
+    process.env.SOROBANPAY_WEBHOOK_SECRET_PREVIOUS,
+  ].filter((s): s is string => Boolean(s));
+
+  return secrets.some((secret) => {
+    const expected = `sha256=${crypto
+      .createHmac('sha256', secret)
+      .update(rawBody)
+      .digest('hex')}`;
+    const a = Buffer.from(sigHeader, 'utf8');
+    const b = Buffer.from(expected, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  });
+}
+```
+
+4. Once all in-flight retries signed with the old secret have completed, remove
+   `SOROBANPAY_WEBHOOK_SECRET_PREVIOUS` from your environment.
 
 ---
 
