@@ -275,6 +275,9 @@ impl SubscriptionProtocol {
     /// # Returns
     /// Nothing. Panics if the contract has already been initialized.
     pub fn initialize(env: Env, admin: Address) {
+        if admin == env.current_contract_address() {
+            panic!("contract address cannot administer itself");
+        }
         if env.storage().instance().has(&DataKey::Admin) {
             panic!("already initialized");
         }
@@ -480,6 +483,9 @@ impl SubscriptionProtocol {
 
         if admin != stored_admin {
             return Err(ContractError::NotAdmin);
+        }
+        if stored_admin == env.current_contract_address() {
+            return Err(ContractError::InvalidProtocolAddress);
         }
 
         let current_version: u32 = env

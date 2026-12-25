@@ -226,10 +226,20 @@ void assertCompatibleSchema()
     process.exit(1);
   });
 
-process.on('SIGTERM', async () => {
-  eventIndexer.stopPolling();   // BE-51: stop cursor-based polling
-  await shutdownRetryWorker();
-  process.exit(0);
-});
+const shutdown = createGracefulShutdown(server, async () => {
+  eventIndexer.stopPolling();
+  await Promise.allSettled([shutdownRetryWorker(), shutdownWebhookWorker()]);
+}, 10_000);
+let shutdownStarted = false;
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.once(signal, () => {
+    if (shutdownStarted) return;
+    shutdownStarted = true;
+    void shutdown().then(() => process.exit(0)).catch(() => {
+      console.error('[server] graceful shutdown failed');
+      process.exit(1);
+    });
+  });
+}
 
 export default app;
