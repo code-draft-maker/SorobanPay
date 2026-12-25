@@ -117,6 +117,21 @@ export function PaymentHistoryFilters({
   totalCount,
   filteredCount,
 }: PaymentHistoryFiltersProps) {
+  const chips: { label: string; clear: () => void }[] = [];
+  if (filters.dateFrom) chips.push({ label: `From ${filters.dateFrom}`, clear: () => onFilterChange('dateFrom', '') });
+  if (filters.dateTo) chips.push({ label: `To ${filters.dateTo}`, clear: () => onFilterChange('dateTo', '') });
+  for (const eventType of filters.eventTypes) chips.push({
+    label: `Event: ${EVENT_TYPE_OPTIONS.find((option) => option.value === eventType)?.label ?? eventType}`,
+    clear: () => onToggleEventType(eventType),
+  });
+  const textChips: [keyof PaymentHistoryFilterState, string][] = [
+    ['merchantSearch', 'Merchant'], ['amountMin', 'Minimum amount'],
+    ['amountMax', 'Maximum amount'], ['tokenFilter', 'Token'],
+  ];
+  for (const [key, name] of textChips) {
+    const value = filters[key];
+    if (value) chips.push({ label: `${name}: ${value}`, clear: () => onFilterChange(key, '') });
+  }
   return (
     <div
       aria-label="Payment history filters"
@@ -161,6 +176,14 @@ export function PaymentHistoryFilters({
           </button>
         )}
       </div>
+
+      {chips.length > 0 && <div aria-label="Active filters" className="flex flex-wrap gap-2">
+        {chips.map((chip, index) => <button key={`${chip.label}-${index}`} type="button" onClick={chip.clear}
+          aria-label={`Remove filter ${chip.label}`}
+          className="inline-flex items-center gap-1 rounded-full border border-blue-500/50 bg-blue-950/50 px-3 py-1 text-xs text-blue-100 focus-visible:ring-2 focus-visible:ring-blue-300">
+          {chip.label}<span aria-hidden="true">×</span>
+        </button>)}
+      </div>}
 
       {/* Filter grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">

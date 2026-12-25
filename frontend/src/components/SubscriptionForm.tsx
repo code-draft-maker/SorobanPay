@@ -779,6 +779,7 @@ function AllowanceWarning({
 export interface ConfirmModalProps {
   subscriberAddress: string;
   merchantAddress: string;
+  feePayerAddress: string;
   tokenAddress: string;
   amount: string;
   interval: string;
@@ -2044,6 +2045,7 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
         <ConfirmModal
           subscriberAddress={publicKey ?? ''}
           merchantAddress={merchantAddress}
+          feePayerAddress={publicKey ?? ''}
           tokenAddress={tokenAddress}
           amount={amount}
           interval={interval}
