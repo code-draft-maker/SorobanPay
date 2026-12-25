@@ -463,6 +463,12 @@ events::emit_resume(&env, &subscriber, &merchant);
 
 ## Event Ordering and Lifecycle
 
+Pause/resume use stable `paused` and `resumed` topics. `paused` carries the
+optional resume timestamp; `resumed` carries the recomputed next payment time.
+Both are emitted only after authorized state writes succeed. Rejected or
+unauthorized calls emit neither success topic. Consumers should treat these as
+per-subscription state events and retain ledger order when processing them.
+
 ### Subscription Lifecycle Events
 
 1. **Creation**: `subscribe` → `low_allowance` (optional)
