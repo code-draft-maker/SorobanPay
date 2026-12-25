@@ -5,36 +5,21 @@ import { redactAddress } from '../lib/logger';
 export class PayoutSummaryGenerator {
   async generateDailySummaries(date?: Date): Promise<void> {
     const targetDate = date || new Date();
-    const startOfDay = new Date(
-      targetDate.getFullYear(),
-      targetDate.getMonth(),
-      targetDate.getDate(),
-      0,
-      0,
-      0
-    );
-    const endOfDay = new Date(
-      targetDate.getFullYear(),
-      targetDate.getMonth(),
-      targetDate.getDate(),
-      23,
-      59,
-      59
-    );
+    const startOfDay = new Date(Date.UTC(
+      targetDate.getUTCFullYear(), targetDate.getUTCMonth(), targetDate.getUTCDate(),
+    ));
+    const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
 
     await this.generateSummaries(startOfDay, endOfDay, 'daily');
   }
 
   async generateWeeklySummaries(date?: Date): Promise<void> {
     const targetDate = date || new Date();
-    const day = targetDate.getDay(); // 0 = Sunday
-    const startOfWeek = new Date(targetDate);
-    startOfWeek.setDate(targetDate.getDate() - day);
-    startOfWeek.setHours(0, 0, 0, 0);
+    const day = targetDate.getUTCDay(); // 0 = Sunday
+    const startOfWeek = new Date(Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth(), targetDate.getUTCDate() - day));
 
     const endOfWeek = new Date(startOfWeek);
-    endOfWeek.setDate(startOfWeek.getDate() + 6);
-    endOfWeek.setHours(23, 59, 59, 999);
+    endOfWeek.setUTCDate(startOfWeek.getUTCDate() + 7);
 
     await this.generateSummaries(startOfWeek, endOfWeek, 'weekly');
   }
@@ -51,9 +36,10 @@ export class PayoutSummaryGenerator {
           type: 'executed',
           createdAt: {
             gte: startDate,
-            lte: endDate,
+            lt: endDate,
           },
         },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
 
       if (events.length === 0) {

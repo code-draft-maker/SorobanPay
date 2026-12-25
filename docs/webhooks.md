@@ -269,6 +269,8 @@ GET /api/v1/webhooks/deliveries/{merchantAddress}
   processing events.
 - **Use timingSafeEqual** — Never use `===` to compare signatures (timing attack risk).
 - **Idempotency** — Use `X-SorobanPay-Event-ID` to deduplicate retried deliveries.
+- **Timestamp & key rotation** — Reject stale `X-SorobanPay-Timestamp` values (e.g. >300s) to prevent replay attacks, and support a dual-secret window during key rotation. See [Webhook Integration Guide](webhook-integration.md#key-rotation).
+- **Not chain finality** — Webhook delivery is an off-chain notification, not chain finality. Verify `txHash` and contract state on-chain as the source of truth for high-value actions.
 - **Respond quickly** — Your endpoint must respond within **10 seconds**. For slow
   processing, respond 200 immediately and process asynchronously.
 
@@ -296,3 +298,17 @@ curl -X POST http://localhost:3001/api/v1/webhooks \
 
 For automated tests, use a mock HTTP server (e.g. `msw`, `nock`, or a simple Express app)
 that records incoming requests and verifies signatures.
+# Dead-letter operations
+
+`GET /api/webhooks/dead-letters` returns redacted job metadata for inspection.
+To request a replay, configure `WEBHOOK_REPLAY_TOKEN` on the API and send
+`POST /api/webhooks/dead-letters/:id/replay` with an `Authorization: Bearer`
+header. Missing configuration returns 503; invalid credentials return 401.
+Replays are idempotent and retain the original dead-letter reason and replay
+history. The token must be stored as a deployment secret and must not be logged.
+
+## Event timestamps
+
+API event timestamps are serialized as ISO 8601 UTC strings with a `Z` suffix.
+The original ledger sequence remains a separate numeric field; clients should
+not infer ledger order from wall-clock timestamps.

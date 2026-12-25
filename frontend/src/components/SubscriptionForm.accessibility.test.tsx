@@ -89,4 +89,50 @@ describe('SubscriptionForm – accessibility', () => {
     await user.type(input, 'GABC');
     expect(input).toHaveValue('GABC');
   });
+
+  it('announces error count, focuses summary, and preserves entered values on failed submit', async () => {
+    const user = userEvent.setup();
+    const merchantInput = screen.getByLabelText(/merchant address/i);
+    await user.type(merchantInput, 'GPARTIAL');
+
+    fireEvent.submit(screen.getByRole('button', { name: /authorize subscription/i }).closest('form')!);
+    await waitFor(() => {
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveFocus();
+      expect(alert).toHaveTextContent(/4 errors/i);
+    });
+    expect(merchantInput).toHaveValue('GPARTIAL');
+  });
+
+  it('announces singular error count when exactly one field is invalid', async () => {
+    const user = userEvent.setup();
+    const validG = 'G' + 'A'.repeat(55);
+    const validC = 'C' + 'A'.repeat(55);
+    await user.type(screen.getByLabelText(/merchant address/i), validG);
+    await user.type(screen.getByLabelText(/token contract address/i), validC);
+    await user.type(screen.getByLabelText(/amount/i), '100');
+    // Leave interval empty
+
+    fireEvent.submit(screen.getByRole('button', { name: /authorize subscription/i }).closest('form')!);
+    await waitFor(() => {
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveFocus();
+      expect(alert).toHaveTextContent(/1 error\b/i);
+    });
+  });
+
+  it('does not render error summary when all fields are valid on submit', async () => {
+    const user = userEvent.setup();
+    const validG = 'G' + 'A'.repeat(55);
+    const validC = 'C' + 'A'.repeat(55);
+    await user.type(screen.getByLabelText(/merchant address/i), validG);
+    await user.type(screen.getByLabelText(/token contract address/i), validC);
+    await user.type(screen.getByLabelText(/amount/i), '100');
+    await user.type(screen.getByLabelText(/interval/i), '86400');
+
+    fireEvent.submit(screen.getByRole('button', { name: /authorize subscription/i }).closest('form')!);
+    await waitFor(() => {
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+  });
 });

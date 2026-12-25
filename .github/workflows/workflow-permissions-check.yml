@@ -1,0 +1,32 @@
+name: Workflow Permissions Check
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - "scripts/check-workflow-permissions.js"
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/**"
+      - "scripts/check-workflow-permissions.js"
+
+jobs:
+  check-permissions:
+    name: Verify least-privilege workflow permissions
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Check workflow permissions
+        run: node scripts/check-workflow-permissions.js

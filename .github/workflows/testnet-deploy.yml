@@ -44,16 +44,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # ── 1. Install Rust + wasm target ──────────────────────────────────────
       - name: Install Rust stable + wasm32 target
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: wasm32-unknown-unknown
 
       - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: contracts/subscription
 
@@ -100,7 +100,7 @@ jobs:
           echo "$CONTRACT_ID" > contract-id.txt
 
       - name: Upload contract ID artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: testnet-contract-id
           path: contract-id.txt
@@ -108,7 +108,7 @@ jobs:
 
       # ── 6. Build frontend with updated CONTRACT_ID ────────────────────────
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
           cache: npm
@@ -149,73 +149,22 @@ jobs:
           echo "Deployment URL: $DEPLOYMENT_URL"
 
       - name: Save deployment info artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: testnet-deployment-info
           path: |
             contract-id.txt
           retention-days: 90
 
-      # ── 8. Smoke tests against deployed frontend ──────────────────────────
-      - name: Run smoke tests
+      # ── 8. Automated testnet deployment health gate ───────────────────────
+      - name: Run testnet health gate
         env:
           CONTRACT_ID: ${{ steps.deploy.outputs.contract-id }}
-          FRONTEND_URL: ${{ steps.vercel.outputs.vercel-url }}
-        run: |
-          set -euo pipefail
-          SMOKE_URL="${FRONTEND_URL}"
-          if [ -z "$SMOKE_URL" ] && [ -n "${{ secrets.FRONTEND_SMOKE_URL }}" ]; then
-            SMOKE_URL="${{ secrets.FRONTEND_SMOKE_URL }}"
-          fi
-
-          if [ -z "$SMOKE_URL" ]; then
-            echo "::warning::No frontend URL available — skipping smoke tests"
-            exit 0
-          fi
-
-          echo "Smoke testing frontend at: $SMOKE_URL"
-
-          # 1. Verify the page loads and returns 200
-          HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$SMOKE_URL")
-          if [ "$HTTP_STATUS" != "200" ]; then
-            echo "::error::Frontend returned HTTP $HTTP_STATUS (expected 200)"
-            exit 1
-          fi
-          echo "✅ Frontend reachable (HTTP 200)"
-
-          # 2. Verify contract ID is injected into the page
-          PAGE_CONTENT=$(curl -s "$SMOKE_URL")
-          if ! echo "$PAGE_CONTENT" | grep -q "$CONTRACT_ID"; then
-            echo "::error::Contract ID not found in frontend page source"
-            exit 1
-          fi
-          echo "✅ Contract ID present in frontend"
-
-          # 3. Verify the contract exists on testnet via RPC
-          CONTRACT_CHECK=$(stellar contract invoke \
-            --id "$CONTRACT_ID" \
-            --source alice \
-            --network testnet \
-            --simulate-only \
-            -- subscribe \
-            --subscriber GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA \
-            --merchant   GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB \
-            --token      CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC \
-            --amount     1 \
-            --interval   86400 2>&1 || true)
-          echo "Contract simulation result: $CONTRACT_CHECK"
-          # The simulation will fail with a validation error, but the contract
-          # must be reachable — "not found" means deployment failed.
-          if echo "$CONTRACT_CHECK" | grep -qi "not found\|contract not found"; then
-            echo "::error::Contract not found on testnet"
-            exit 1
-          fi
-          echo "✅ Contract reachable on testnet"
-
-          echo ""
-          echo "=== Smoke tests passed ==="
-          echo "Contract ID: $CONTRACT_ID"
-          echo "Frontend URL: $SMOKE_URL"
+          FRONTEND_URL: ${{ steps.vercel.outputs.vercel-url || secrets.FRONTEND_SMOKE_URL }}
+          BACKEND_HEALTH_URL: ${{ secrets.BACKEND_HEALTH_URL }}
+          RPC_URL: https://soroban-testnet.stellar.org
+          NETWORK_PASSPHRASE: Test SDF Network ; September 2015
+        run: bash scripts/testnet-health-gate.sh
 
       - name: Deployment summary
         if: always()

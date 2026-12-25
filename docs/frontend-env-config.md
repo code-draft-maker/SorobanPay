@@ -187,8 +187,15 @@ After setting up `.env.local`, start the dev server and visit http://localhost:3
 | Indicator | Meaning |
 |---|---|
 | Subscription form visible | `NEXT_PUBLIC_CONTRACT_ID` is set correctly |
+| Contract footer reports **Schema compatible** | The configured contract returned supported schema version `1` from its read-only `get_schema_version` entry point |
 | Freighter badge shows **Connected** (green) | Wallet is connected and network matches passphrase |
 | No "Wrong network" errors | `NEXT_PUBLIC_NETWORK_PASSPHRASE` matches Freighter's network |
 | Transactions simulate successfully | `NEXT_PUBLIC_RPC_URL` is reachable |
 
 If the yellow warning card appears, check the current values displayed at the bottom of the card and compare against the [variable reference](#environment-variable-reference) above.
+
+### Contract schema compatibility
+
+After connecting a wallet, the app reads `get_schema_version` from the configured contract and displays whether schema `1` is supported. Transaction builders repeat this read-only check immediately before creating a write transaction; an incompatible schema, missing entry point, or RPC failure blocks signing and submission.
+
+If compatibility cannot be established, verify that `NEXT_PUBLIC_CONTRACT_ID`, `NEXT_PUBLIC_NETWORK_PASSPHRASE`, and `NEXT_PUBLIC_RPC_URL` all refer to the same deployment. Confirm that the deployment has been initialized and exposes `get_schema_version`. For a known unsupported schema, deploy or configure a SorobanPay contract compatible with the frontend; do not bypass the check. Restart the frontend after changing environment variables.

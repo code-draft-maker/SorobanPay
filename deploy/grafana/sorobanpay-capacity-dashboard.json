@@ -1,0 +1,151 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "description": "SorobanPay Prometheus datasource",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "title": "SorobanPay Kubernetes Capacity & Scaling",
+  "uid": "sorobanpay-k8s-capacity",
+  "description": "Kubernetes workload capacity dashboard for api, indexer, and webhook-worker. Runbook: docs/runbooks/slo-alerts.md",
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "30s",
+  "tags": ["sorobanpay", "kubernetes", "capacity", "hpa"],
+  "links": [
+    {
+      "title": "SLO & Capacity Runbook",
+      "type": "link",
+      "url": "https://github.com/Chrisland58/SorobanPay/blob/main/docs/runbooks/slo-alerts.md",
+      "targetBlank": true
+    },
+    {
+      "title": "Operations Guide",
+      "type": "link",
+      "url": "https://github.com/Chrisland58/SorobanPay/blob/main/docs/operations.md",
+      "targetBlank": true
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "CPU Usage vs Requested (api, indexer, webhook-worker)",
+      "description": "Compares actual CPU usage against requested CPU. Warning at 70% (HPA scale-up threshold), critical at 85%. Runbook: docs/runbooks/slo-alerts.md",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum by (container) (rate(container_cpu_usage_seconds_total{namespace=\"sorobanpay\", container=~\"api|indexer|webhook-worker\"}[5m])) / sum by (container) (kube_pod_container_resource_requests{namespace=\"sorobanpay\", resource=\"cpu\", container=~\"api|indexer|webhook-worker\"})",
+          "legendFormat": "{{container}} CPU utilization"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.7 },
+              { "color": "red", "value": 0.85 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Memory Usage vs Requested (api, indexer, webhook-worker)",
+      "description": "Compares working set memory against requested memory. Warning at 80% (HPA secondary threshold), critical at 90%. Runbook: docs/runbooks/slo-alerts.md",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum by (container) (container_memory_working_set_bytes{namespace=\"sorobanpay\", container=~\"api|indexer|webhook-worker\"}) / sum by (container) (kube_pod_container_resource_requests{namespace=\"sorobanpay\", resource=\"memory\", container=~\"api|indexer|webhook-worker\"})",
+          "legendFormat": "{{container}} Memory utilization"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.8 },
+              { "color": "red", "value": 0.9 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Pod Restarts (15m window)",
+      "description": "Container restarts in the sorobanpay namespace for api, indexer, and webhook-worker. Warning >= 1, critical >= 3. Runbook: docs/runbooks/slo-alerts.md",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "targets": [
+        {
+          "expr": "sum by (container) (increase(kube_pod_container_status_restarts_total{namespace=\"sorobanpay\", container=~\"api|indexer|webhook-worker\"}[15m]))",
+          "legendFormat": "{{container}} restarts"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 1 },
+              { "color": "red", "value": 3 }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "HPA Scaling State (Replicas)",
+      "description": "Current, desired, and max replicas for sorobanpay-api HPA (min 2, max 10). Runbook: docs/runbooks/slo-alerts.md",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "targets": [
+        {
+          "expr": "kube_horizontalpodautoscaler_status_current_replicas{namespace=\"sorobanpay\"}",
+          "legendFormat": "{{horizontalpodautoscaler}} current"
+        },
+        {
+          "expr": "kube_horizontalpodautoscaler_status_desired_replicas{namespace=\"sorobanpay\"}",
+          "legendFormat": "{{horizontalpodautoscaler}} desired"
+        },
+        {
+          "expr": "kube_horizontalpodautoscaler_spec_max_replicas{namespace=\"sorobanpay\"}",
+          "legendFormat": "{{horizontalpodautoscaler}} max"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 8 },
+              { "color": "red", "value": 10 }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

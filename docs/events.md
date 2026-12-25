@@ -2,6 +2,8 @@
 
 This document provides comprehensive documentation for all events emitted by the SorobanPay subscription contract.
 
+> **Operator Reference**: For the complete state transition glossary mapping these events to off-chain backend states, webhooks, and merchant UI labels, see [docs/operator-state-transition-glossary.md](./operator-state-transition-glossary.md).
+
 ---
 
 ## Table of contents
@@ -210,9 +212,15 @@ amount and/or billing interval.
 - `Address` - Token contract address
 
 **Data**:
-- `i128` - Payment amount transferred
+- `(i128 amount, u32 payment_nonce)` - Payment amount transferred and monotonic sequence counter.
 
-**When Emitted**: After successful token transfer and timestamp update.
+**Payment Sequence Semantics**:
+- Monotonically increasing sequence stored per subscription (`payment_nonce`).
+- Increments by exactly 1 upon successful payment execution.
+- Failed payments leave sequence state completely unchanged (ensuring retries do not skip sequence numbers).
+- Enables indexers to detect missing, repeated, or out-of-order settlement events.
+
+**When Emitted**: After successful token transfer and storage update.
 
 **Rust Example**:
 ```rust
@@ -221,7 +229,8 @@ events::emit_executed(
     &subscriber,
     &merchant,
     &token, 
-    data.amount
+    data.amount,
+    data.payment_nonce
 );
 ```
 
@@ -453,6 +462,12 @@ events::emit_resume(&env, &subscriber, &merchant);
 ```
 
 ## Event Ordering and Lifecycle
+
+Pause/resume use stable `paused` and `resumed` topics. `paused` carries the
+optional resume timestamp; `resumed` carries the recomputed next payment time.
+Both are emitted only after authorized state writes succeed. Rejected or
+unauthorized calls emit neither success topic. Consumers should treat these as
+per-subscription state events and retain ledger order when processing them.
 
 ### Subscription Lifecycle Events
 

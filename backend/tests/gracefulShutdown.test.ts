@@ -210,3 +210,19 @@ describe('pool constants', () => {
     delete process.env.DATABASE_URL;
   });
 });
+
+describe('graceful HTTP shutdown', () => {
+  it('is idempotent and closes dependencies after accepting requests has stopped', async () => {
+    const { createServer } = await import('node:http');
+    const { createGracefulShutdown } = await import('../src/lib/gracefulShutdown');
+    const server = createServer((_req, res) => res.end('ok'));
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const close = jest.fn().mockResolvedValue(undefined);
+    const shutdown = createGracefulShutdown(server, close, 100, jest.fn());
+    const first = shutdown();
+    const second = shutdown();
+    expect(first).toBe(second);
+    await first;
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+});
