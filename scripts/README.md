@@ -75,7 +75,14 @@ cargo install --locked stellar-cli --features opt
 
 This is expected if the local node's ledger timestamp advanced more than `INTERVAL` seconds between the first and second payment. The test logs a warning but does not fail.
 
-## Toolchain Version Drift Check
+## Stellar RPC Endpoint Probe
 
-Supported Node.js, Rust, and Stellar CLI versions are declared in `config/toolchain-versions.json`.
-Run `node scripts/check-toolchain-drift.mjs` to verify that `.devcontainer/devcontainer.json`, `.github/workflows/*.yml`, and `Dockerfile`s match the declared versions.
+`deploy/probe_stellar_rpc.sh` performs a non-mutating JSON-RPC `getHealth` check against configured Stellar RPC endpoints from the deployment/service network:
+
+```bash
+STELLAR_RPC_URLS="https://soroban-testnet.stellar.org,https://rpc.example.com" bash deploy/probe_stellar_rpc.sh
+```
+
+- **Configuration:** Reads `STELLAR_RPC_URLS` (comma-separated), falling back to `STELLAR_RPC_URL` or `SOROBAN_RPC_URL`. Optional `PROBE_TIMEOUT_SECONDS` (default `5`).
+- **Safety:** Redacts URL userinfo (`user:pass@`) and query strings/fragments before logging, and never logs raw RPC payloads.
+- **Exit codes:** `0` when all configured endpoints return HTTP 2xx without a JSON-RPC error; `1` if any endpoint is unreachable/unhealthy or no endpoints are configured.

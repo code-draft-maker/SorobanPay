@@ -16,7 +16,7 @@ The contract calls three functions on the token contract. All three **must** be 
 | `approve` | `approve(from: Address, spender: Address, amount: i128, expiration_ledger: u32)` | Called by subscriber off-chain before `subscribe` | Grant spending allowance to the contract |
 | `decimals` | `decimals() → u32` | Off-chain only (amount construction) | Determine smallest unit scale |
 
-> **Note:** `approve` is called directly by the subscriber's wallet/frontend before invoking `subscribe`. The contract itself never calls `approve` — it only calls `balance`, `allowance`, and `transfer`.
+> **Note:** `approve` is called directly by the subscriber's wallet/frontend before invoking `subscribe`. The contract itself never calls `approve` — it only calls `balance`, `allowance`, and `transfer`. Before opening the wallet prompt, the subscription form displays the on-chain allowance status in plain language so subscribers know whether the contract can transfer the selected token and that an allowance approval only grants transfer permission (it is not a completed payment).
 
 ---
 

@@ -13,3 +13,8 @@ All modal dialogs and slide-over drawers in SorobanPay use the shared `useDialog
    - `fallbackFocusRef` (if provided and connected)
    - The page's `<main>` / `[role="main"]` landmark
 5. **Nested & Sequential Dialogs**: An internal LIFO stack tracks open dialogs so nested modals restore focus to their parent modal on close, and sequential modals restore focus to the page trigger.
+
+## Icon-Only Controls in Compact Tables
+
+- Use `IconButton` (`frontend/src/components/IconButton.tsx`) for icon-only actions in compact tables and toolbars so every control has a contextual `aria-label` and a visible `focus-visible:ring-2` indicator.
+- Sortable `DataTable` column headers (`frontend/src/components/DataTable.tsx`) also include `focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-inset` for keyboard navigation.

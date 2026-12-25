@@ -196,6 +196,8 @@ export default function AppPage() {
           )}
         </div>
 
+        <ContractFooter publicKey={publicKey} />
+
         {/* ── Subscription form section ───────────────────────────────────── */}
         <section
           id={SECTION_IDS.subscriptionForm}
@@ -239,9 +241,6 @@ export default function AppPage() {
           )}
         </section>
 
-        {/* Contract footer — links to explorer */}
-        <ContractFooter />
-
         {/* ── Payment history section ─────────────────────────────────────── */}
         {publicKey && (
           <section
@@ -260,6 +259,15 @@ export default function AppPage() {
               <span className="inline-block mt-1 px-3 py-1 rounded-full bg-gray-800 text-gray-600 text-xs font-medium border border-gray-700">
                 Coming soon
               </span>
+              <p>
+                <Link
+                  href="/reports"
+                  className="inline-flex items-center rounded-lg border border-gray-700 px-3 py-2 text-xs font-semibold text-blue-300 hover:bg-gray-800
+                             focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+                >
+                  Open merchant reports and CSV export
+                </Link>
+              </p>
             </div>
           </section>
         )}

@@ -17,6 +17,7 @@ The client diagnostics payload contains strictly non-sensitive runtime informati
 | `rpcEndpoint` | String | Sanitized RPC gateway host | `"https://soroban-testnet.stellar.org"` |
 | `connectedWalletAddress` | String \| null | Truncated public address (`G...`) or null | `"GBBB...BBBB"` |
 | `timestamp` | String | ISO-8601 generation time | `"2026-11-26T07:00:00.000Z"` |
+| `lastUnsupportedWalletOperation` *(optional)* | Object | Sanitized diagnostic record (`operation`, `providerName`, `sanitizedProviderError`, `timestamp`) retained only when an unsupported wallet operation occurs | `{"operation":"sign_auth_entry","providerName":"Freighter","sanitizedProviderError":"Method not supported","timestamp":"..."}` |
 
 ---
 
@@ -26,6 +27,7 @@ The client diagnostics payload contains strictly non-sensitive runtime informati
 2. **No Access Tokens or Session Cookies**: Authorization headers (`Bearer ...`), JWTs, and session tokens are strictly excluded.
 3. **No Raw Provider Internals**: Window objects such as `window.freighter` or internal RPC response buffers are never exported.
 4. **Credential Stripping in URLs**: If an RPC endpoint URL contains inline basic authentication credentials (`https://user:pass@host`), credentials are automatically redacted to `https://***:***@host`.
+5. **Sanitized Unsupported-Operation Provider Errors**: When a wallet provider reports an unsupported operation, user-facing alerts display only the mapped explanation and supported alternative. The raw provider error is redacted (removing Stellar secret seeds, full `G…`/`C…` addresses, bearer/API tokens, private-key tokens, URL credentials, and email addresses) before being retained in memory for support diagnostics.
 
 ---
 

@@ -82,9 +82,19 @@ function makeRow(i: number) {
  * When withRateLimit=true, applies a fresh 1/min rate limiter so we can
  * verify rate limit behaviour without the limiter state leaking between tests.
  */
-function buildTestApp(withRateLimit = false): Express {
+function buildTestApp(
+  withRateLimit = false,
+  authenticatedMerchant: string | null = MERCHANT,
+): Express {
   const app = express();
   app.use(express.json());
+
+  if (authenticatedMerchant) {
+    app.use('/v1/reports/payments', (_req, res, next) => {
+      res.locals.merchantAddress = authenticatedMerchant;
+      next();
+    });
+  }
 
   if (withRateLimit) {
     const testLimiter = rateLimit({
@@ -143,6 +153,21 @@ describe('GET /v1/reports/payments', () => {
     expect(res.body.details[0].field).toBe('status');
   });
 
+  it('requires an authenticated merchant identity', async () => {
+    const unauthenticatedApp = buildTestApp(false, null);
+    const res = await request(unauthenticatedApp).get(
+      `/v1/reports/payments?merchant=${MERCHANT}`,
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it("does not return another merchant's report", async () => {
+    const res = await request(app).get(
+      '/v1/reports/payments?merchant=GOTHER&format=json',
+    );
+    expect(res.status).toBe(403);
+  });
+
   // ── JSON export ─────────────────────────────────────────────────────────────
 
   it('returns empty JSON array when no data matches', async () => {
@@ -178,6 +203,31 @@ describe('GET /v1/reports/payments', () => {
     const rows = res.body as any[];
     expect(rows[0].amountHuman).toBe('1.0');
     expect(rows[0].amountRaw).toBe('10000000');
+  });
+
+  it('preserves large decimal amounts as exact strings in CSV', async () => {
+    const rawAmount = '9007199254740993123456789';
+    mockAuditLogs.push({ ...makeRow(0), amount: rawAmount });
+
+    const res = await request(app).get(
+      `/v1/reports/payments?merchant=${MERCHANT}&format=csv`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('900719925474099312.3456789');
+    expect(res.text).toContain(rawAmount);
+  });
+
+  it('includes the full selected end date in the report range', async () => {
+    mockAuditLogs.push({
+      ...makeRow(0),
+      createdAt: new Date('2024-06-01T23:59:59.999Z'),
+    });
+
+    const res = await request(app).get(
+      `/v1/reports/payments?merchant=${MERCHANT}&from=2024-06-01&to=2024-06-01`,
+    );
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveLength(1);
   });
 
   // ── CSV export ──────────────────────────────────────────────────────────────

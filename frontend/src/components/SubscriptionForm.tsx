@@ -78,6 +78,7 @@ import { useAddressBook } from "@/hooks/useAddressBook";
 import { AddressBookModal } from "@/components/AddressBookModal";
 import { AddressDisplay } from "@/components/AddressDisplay";// ─── Types ────────────────────────────────────────────────────────────────────
 import { TransactionProgressIndicator } from "@/components/TransactionProgressIndicator";
+import { saveSubmittedTransaction } from "@/lib/saved_transaction";
 
 interface SuccessData {
   txHash: string;
@@ -1480,6 +1481,15 @@ function TokenInfoPanel({
               {formatStroops(allowance)}
             </span>
           </div>
+
+          {/* Plain-language allowance status */}
+          {!allowanceTooLow && (
+            <div className="px-3 py-2 text-[11px] text-gray-300 bg-gray-900/40">
+              The contract is authorized to transfer up to{" "}
+              <span className="font-mono">{formatStroops(allowance)}</span> of this token.
+              An allowance only grants transfer permission—it is not a completed payment.
+            </div>
+          )}
         </div>
       )}
 
@@ -1508,11 +1518,10 @@ function TokenInfoPanel({
         >
           <p className="font-semibold">⚠ Allowance too low</p>
           <p>
-            The contract is only approved to transfer{" "}
-            <span className="font-mono">{formatStroops(allowance)}</span> tokens,
-            which is less than the requested amount. Payment will fail with{" "}
-            <strong>TransferFailed (error 7)</strong>. Approve a higher allowance
-            before subscribing.
+            The contract cannot transfer the requested amount yet—it is only approved to transfer{" "}
+            <span className="font-mono">{formatStroops(allowance)}</span> tokens. Payment will fail with{" "}
+            <strong>TransferFailed (error 7)</strong> unless you approve a higher allowance before subscribing.
+            Approving an allowance authorizes the contract to spend up to that limit; it is not a completed payment.
           </p>
           <div className="bg-gray-900/60 rounded p-2 space-y-1">
             <p className="text-gray-400 font-medium">Approve via CLI:</p>
@@ -1826,6 +1835,12 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
       setIsSubmitting(false);
       setIsConfirming(true);
       setConfirmingTxHash(txHash);
+      saveSubmittedTransaction({
+        hash: txHash,
+        account: publicKey,
+        networkPassphrase: NETWORK_PASSPHRASE,
+        networkName: NETWORK_NAME,
+      });
       cancelPollingRef.current = startPolling(txHash, server);
     } catch (err) {
       if (!isCurrentSubmitAttempt(attempt)) return;
@@ -1926,6 +1941,12 @@ export default function SubscriptionForm({ initialValues }: SubscriptionFormProp
       setIsConfirming(true);
 
       // Phase 2: poll for confirmation (handled by useTransactionPoller callbacks above)
+      saveSubmittedTransaction({
+        hash: txHash,
+        account: publicKey,
+        networkPassphrase: NETWORK_PASSPHRASE,
+        networkName: NETWORK_NAME,
+      });
       cancelPollingRef.current = startPolling(txHash, server);
     } catch (err) {
       if (!isCurrentSubmitAttempt(attempt)) return;

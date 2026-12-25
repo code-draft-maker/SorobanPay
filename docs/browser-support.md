@@ -35,6 +35,13 @@ Serve the app from `http://localhost` during development or `https://` in produc
 
 ---
 
+## Support Lifecycle Policy
+
+- **Review Cadence**: Maintainers review `SUPPORT_MATRIX` and `Last Verified Date` entries **quarterly** (and ad-hoc on major browser engine or wallet extension releases) to confirm continued compatibility or trigger deprecation.
+- **Minimum Support Window**: Supported combinations receive a **minimum 30-day deprecation notice** (transitioning from `Supported` to `Degraded` with a documented schedule and alternative) before moving to `Unsupported`, unless an upstream browser or vendor removal forces immediate removal. Current stable browser releases are targeted; unlisted or end-of-life versions are not guaranteed.
+- **Wallet-Provider Testing Expectations**: Every `Supported` wallet provider must pass verification on Soroban Testnet for: (1) initial connection, permission grant, and user denial; (2) silent session restore (`restoreWalletSession`); (3) transaction simulation, signing, popup focus, and timeout handling; (4) network passphrase parity; and (5) asynchronous content-script injection timing.
+- **Communicating Unsupported Combinations**: `Unsupported` and `Degraded` combinations are recorded in `SUPPORT_MATRIX` with an explicit `actionableExplanation` and `recommendedAlternative`. Unlisted browser-wallet pairs are treated as unsupported by default (`evaluateSupport`) and surface an explicit explanation and recovery path rather than an implied guarantee.
+
 ## Repeatable Lifecycle Process for Browser-Wallet Combinations
 
 Maintainers and contributors follow this repeatable process when adding, deprecating/dropping, or investigating a browser-wallet combination.
